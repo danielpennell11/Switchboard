@@ -32,7 +32,7 @@ Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a
 |---|---|
 | **Turn Off Displays** | Turns every display off, the same way your screen timeout does. Hotkey: **Win + Alt + End**. |
 | **Keep Awake** | Click the cup to keep the PC awake. The arrow gives 30 minutes, or 1, 2, 4 or 8 hours. |
-| **Displays** | A brightness slider for each monitor, plus **Switch Displays to Second PC** once you've set it up. |
+| **Displays** | A brightness slider for each monitor, plus a **Switch Displays to …** button for each other PC once you've set them up. |
 | **Shortcuts** | Your apps, folders, project files and websites. Add them with the + button. Right-click a tile to rename or remove it. |
 
 Right-click the tray icon for a quick menu.
@@ -73,14 +73,18 @@ This uses the same Windows request that video players use, so nothing in your po
 
 These use **DDC/CI**, the same channel as the buttons on your monitor. If a monitor is missing, turn on DDC/CI in its on-screen menu.
 
-To switch your monitors to your second PC with one click:
+To switch your monitors to another PC with one click:
 
-1. Open Settings › Displays. Under *Switching to Your Other PC*, choose the input each monitor uses for the second PC. Inputs the monitor reports are listed, and the one this PC is on is marked "(this PC)".
-2. Press **Test** next to a monitor. It switches to the other PC's input and comes back after 8 seconds, so you can check each one.
-3. Install Switchboard on the second PC too, set up the other way round, so its button switches the monitors back.
-4. Your KVM still switches the keyboard and mouse.
+1. Open Settings › Displays. Under *Switching to Other PCs*, name your other PC. Use **Add another PC** for a third computer (up to two other PCs).
+2. For each display, choose the input each PC is plugged into. Inputs the monitor reports are listed, and the one this PC is on is marked "(this PC)".
+3. Press **Test** next to an input. The display switches to it and comes back after 8 seconds, so you can check each one.
+4. To leave a display alone when switching, turn off its switch. That applies to every PC.
+5. Install Switchboard on the other PCs too, set up the other way round, so they can switch the displays back.
+6. Your KVM still switches the keyboard and mouse.
 
-Don't need it? Turn off **Switch displays to another PC** at the top of that section. The button disappears from the panel and tray menu, and Switchboard stops reading your monitors' inputs.
+The panel and the tray menu get a **Switch Displays to …** button for each PC that has at least one input set.
+
+Don't need it? Turn off **Switch displays to other PCs** at the top of that section. The buttons disappear from the panel and tray menu, and Switchboard stops reading your monitors' inputs.
 
 **LG monitors.** Many LG models (for example the 27UN500) ignore the standard input command and report their input wrongly. For LG monitors, Switchboard also sends LG's own input command, which needs an NVIDIA graphics card (it goes through the NVIDIA driver). When a monitor doesn't report its input, Switchboard works it out from how it's cabled (DisplayPort or HDMI).
 

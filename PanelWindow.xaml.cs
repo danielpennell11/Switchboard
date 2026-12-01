@@ -124,8 +124,7 @@ namespace Switchboard
         {
             var s = app.Settings;
             OffHint.Text = string.IsNullOrWhiteSpace(s.HotkeyDisplaysOff) ? "Click to turn off" : App.PrettyHotkey(s.HotkeyDisplaysOff);
-            SwitchInputButton.Visibility = s.HasInputSwitch ? Visibility.Visible : Visibility.Collapsed;
-            SwitchInputText.Text = "Switch Displays to " + s.OtherPcName;
+            BuildSwitchButtons();
             MonitorsCard.Visibility = s.ShowBrightness || s.HasInputSwitch ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -336,7 +335,28 @@ namespace Switchboard
             Ui.ShowMenu(menu, AwakeMore);
         }
 
-        void SwitchInput_Click(object sender, RoutedEventArgs e) => app.SwitchInputs();
+        void BuildSwitchButtons()
+        {
+            SwitchButtons.Children.Clear();
+            foreach (var pc in app.Settings.SwitchablePcs.ToList())
+            {
+                var circle = new Grid { Width = 28, Height = 28 };
+                var dot = new System.Windows.Shapes.Ellipse();
+                dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Circle.Off");
+                circle.Children.Add(dot);
+                circle.Children.Add(new Glyph { Data = (Geometry)FindResource("I.Switch"), Size = 13 });
+
+                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                content.Children.Add(circle);
+                content.Children.Add(new TextBlock { Text = "Switch Displays to " + pc.Name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) });
+
+                var button = new Button { Style = (Style)FindResource("RowButton"), Content = content };
+                var target = pc;
+                button.Click += (s, e) => app.SwitchInputs(target);
+                SwitchButtons.Children.Add(button);
+            }
+            SwitchButtons.Visibility = SwitchButtons.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         void Settings_Click(object sender, RoutedEventArgs e) => app.ShowSettings(null);
     }

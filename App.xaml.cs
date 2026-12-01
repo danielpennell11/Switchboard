@@ -34,7 +34,8 @@ namespace Switchboard
         PanelWindow panel;
         SettingsWindow settingsWindow;
         WF.NotifyIcon tray;
-        WF.ToolStripMenuItem trayAwake, traySwitch, trayUpdate;
+        WF.ToolStripMenuItem trayAwake, trayUpdate;
+        readonly List<WF.ToolStripItem> traySwitchItems = new List<WF.ToolStripItem>();
         Mutex mutex;
         EventWaitHandle showEvent, offEvent;
         bool hotkeysSuspended;
@@ -267,10 +268,12 @@ namespace Switchboard
             else Awake.Start(Settings.KeepAwakeDefaultMinutes);
         }
 
-        internal void SwitchInputs()
+        /// <summary>Switches every switched-on monitor that has an input set for <paramref name="pc"/>.</summary>
+        internal void SwitchInputs(OtherPc pc)
         {
-            if (!Settings.InputSwitchEnabled) return;
-            var configs = Settings.Monitors.Where(m => m.OtherInput > 0).ToList();
+            if (!Settings.InputSwitchEnabled || pc == null) return;
+            var configs = Settings.Monitors.Where(m => m.Switch && m.InputFor(pc.Id) > 0)
+                .Select(m => (m.Key, Input: m.InputFor(pc.Id))).ToList();
             if (configs.Count == 0)
             {
                 ShowSettings("Displays");
@@ -285,7 +288,7 @@ namespace Switchboard
                 foreach (var c in configs)
                 {
                     var m = mons.FirstOrDefault(x => string.Equals(x.Key, c.Key, StringComparison.OrdinalIgnoreCase));
-                    if (m != null && Monitors.SetInput(m, c.OtherInput)) done++;
+                    if (m != null && Monitors.SetInput(m, c.Input)) done++;
                 }
                 if (done == 0)
                     Dispatcher.BeginInvoke(new Action(() => Notify("Couldn't switch inputs", "The displays didn't respond. Check that DDC/CI is on in their menus.")));
@@ -390,8 +393,6 @@ namespace Switchboard
             menu.Items.Add(TrayItem("Turn Off Displays", () => Power.TurnOff()));
             trayAwake = TrayItem("Keep Awake", ToggleAwake);
             menu.Items.Add(trayAwake);
-            traySwitch = TrayItem("Switch Displays", SwitchInputs);
-            menu.Items.Add(traySwitch);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(TrayItem("Settings…", () => ShowSettings(null)));
             trayUpdate = TrayItem("Check for Updates", CheckForUpdates);
@@ -401,8 +402,16 @@ namespace Switchboard
             {
                 trayAwake.Checked = Awake.IsOn;
                 trayAwake.Text = Awake.IsOn ? "Keep Awake  ·  " + Awake.Status : "Keep Awake";
-                traySwitch.Visible = Settings.HasInputSwitch;
-                traySwitch.Text = "Switch Displays to " + Settings.OtherPcName;
+                // One "Switch Displays to …" item per other PC, right after Keep Awake.
+                foreach (var item in traySwitchItems) { menu.Items.Remove(item); item.Dispose(); }
+                traySwitchItems.Clear();
+                int at = menu.Items.IndexOf(trayAwake) + 1;
+                foreach (var pc in Settings.SwitchablePcs.ToList())
+                {
+                    var item = TrayItem("Switch Displays to " + pc.Name, () => SwitchInputs(pc));
+                    menu.Items.Insert(at++, item);
+                    traySwitchItems.Add(item);
+                }
                 trayUpdate.Visible = Updates != null && Updates.Enabled;
                 trayUpdate.Text = Updates?.Ready is { } ready ? "Restart to Update to " + ready.Version : "Check for Updates";
                 menu.BackColor = Theme.IsDark ? System.Drawing.Color.FromArgb(43, 43, 45) : System.Drawing.Color.FromArgb(249, 249, 250);

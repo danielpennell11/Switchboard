@@ -14,13 +14,31 @@ namespace Switchboard
         public string Arguments { get; set; } = "";
     }
 
+    /// <summary>Another computer the monitors can be switched to.</summary>
+    public sealed class OtherPc
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string Name { get; set; } = "Second PC";
+    }
+
     public sealed class MonitorConfig
     {
         /// <summary>Stable Windows device path of the monitor.</summary>
         public string Key { get; set; } = "";
         public string Name { get; set; } = "";
-        /// <summary>DDC/CI input code (VCP 0x60) the other PC is plugged into. 0 = not set.</summary>
+        /// <summary>False leaves this monitor alone when switching to any other PC.</summary>
+        public bool Switch { get; set; } = true;
+        /// <summary>DDC/CI input code (VCP 0x60) each other PC is plugged into, by <see cref="OtherPc.Id"/>. Missing or 0 = not set.</summary>
+        public Dictionary<string, int> Inputs { get; set; } = new Dictionary<string, int>();
+        /// <summary>Before 0.5 there was one other PC. Read once and moved into <see cref="Inputs"/>.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int OtherInput { get; set; }
+
+        public int InputFor(string pcId) => pcId != null && Inputs.TryGetValue(pcId, out int v) ? v : 0;
+        public void SetInputFor(string pcId, int code)
+        {
+            if (code > 0) Inputs[pcId] = code; else Inputs.Remove(pcId);
+        }
         /// <summary>The monitor stops listening to this PC once it switches away, so only its
         /// own buttons (or the other PC) can switch it back. Found by Test.</summary>
         public bool OneWay { get; set; }
@@ -52,7 +70,12 @@ namespace Switchboard
         public bool ShowBrightness { get; set; } = true;
         /// <summary>Off hides the "Switch Displays to …" button and stops reading monitor inputs.</summary>
         public bool InputSwitchEnabled { get; set; } = true;
-        public string OtherPcName { get; set; } = "Second PC";
+        /// <summary>Up to <see cref="MaxOtherPcs"/> other computers, each with its own switch button.</summary>
+        public List<OtherPc> OtherPcs { get; set; } = new List<OtherPc>();
+        public const int MaxOtherPcs = 2;
+        /// <summary>Before 0.5 there was one other PC. Read once and moved into <see cref="OtherPcs"/>.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string OtherPcName { get; set; }
         public List<MonitorConfig> Monitors { get; set; } = new List<MonitorConfig>();
 
         // Keep Awake
@@ -76,7 +99,30 @@ namespace Switchboard
         }
 
         [JsonIgnore]
-        public bool HasInputSwitch => InputSwitchEnabled && Monitors.Any(m => m.OtherInput > 0);
+        public bool HasInputSwitch => SwitchablePcs.Any();
+
+        /// <summary>Other PCs that at least one switched-on monitor has an input set for.</summary>
+        [JsonIgnore]
+        public IEnumerable<OtherPc> SwitchablePcs => !InputSwitchEnabled ? Enumerable.Empty<OtherPc>()
+            : OtherPcs.Where(pc => Monitors.Any(m => m.Switch && m.InputFor(pc.Id) > 0));
+
+        /// <summary>Moves pre-0.5 settings (one other PC) to the list form, and makes sure there's at least one PC.</summary>
+        public void Upgrade()
+        {
+            Monitors ??= new List<MonitorConfig>();
+            OtherPcs ??= new List<OtherPc>();
+            foreach (var m in Monitors) m.Inputs ??= new Dictionary<string, int>();
+            if (OtherPcs.Count == 0)
+                OtherPcs.Add(new OtherPc { Name = string.IsNullOrWhiteSpace(OtherPcName) ? "Second PC" : OtherPcName.Trim() });
+            var first = OtherPcs[0];
+            foreach (var m in Monitors.Where(m => m.OtherInput > 0))
+            {
+                if (m.InputFor(first.Id) == 0) m.SetInputFor(first.Id, m.OtherInput);
+                m.OtherInput = 0;
+            }
+            OtherPcName = null;
+            if (OtherPcs.Count > MaxOtherPcs) OtherPcs.RemoveRange(MaxOtherPcs, OtherPcs.Count - MaxOtherPcs);
+        }
     }
 
     internal static class SettingsStore
@@ -104,7 +150,7 @@ namespace Switchboard
                     var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options);
                     if (s != null)
                     {
-                        s.Monitors ??= new List<MonitorConfig>();
+                        s.Upgrade();
                         s.Shortcuts ??= new List<ShortcutItem>();
                         if (s.HotkeyDisplaysOff == "Ctrl+Alt+End") s.HotkeyDisplaysOff = "Win+Alt+End"; // old default
                         if (s.KeepAwakeDefaultMinutes < 0) s.KeepAwakeDefaultMinutes = 0; // "until renders finish" was removed
@@ -117,7 +163,9 @@ namespace Switchboard
                 App.Log("Settings could not be read, starting fresh: " + ex.Message);
                 try { File.Copy(FilePath, FilePath + ".broken", true); } catch { }
             }
-            return new AppSettings();
+            var fresh = new AppSettings();
+            fresh.Upgrade();
+            return fresh;
         }
 
         public static void Save(AppSettings s)

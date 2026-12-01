@@ -24,7 +24,7 @@ namespace Switchboard
         readonly Border contentHost = new Border();
         string currentPage = "General";
         StackPanel shortcutList;
-        StackPanel monitorInputs;
+        StackPanel monitorInputs, otherPcRows;
 
         AppSettings S => app.Settings;
 
@@ -127,6 +127,8 @@ namespace Switchboard
             if (nav.TryGetValue(name, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
             shortcutList = null;
             monitorInputs = null;
+            otherPcRows = null;
+            monitorReadings = null;
             content.Content = builders[name]();
             content.ScrollToTop();
         }
@@ -281,28 +283,21 @@ namespace Switchboard
         {
             var delays = new[] { ("Immediately", 0), ("¼ second", 250), ("½ second", 500), ("1 second", 1000), ("2 seconds", 2000) };
 
-            var nameBox = new TextBox { Text = S.OtherPcName, Width = 180 };
-            nameBox.LostKeyboardFocus += (s, e) =>
-            {
-                var v = nameBox.Text.Trim();
-                S.OtherPcName = v.Length == 0 ? "Second PC" : v;
-                Save();
-            };
-
+            otherPcRows = new StackPanel();
             monitorInputs = new StackPanel();
             monitorInputs.Children.Add(Row("Reading your displays…", "This takes a few seconds while each monitor answers.", null));
+            BuildOtherPcRows();
 
-            // On/off for the whole "switch to your other PC" feature; the rows below only show when it's on.
+            // On/off for the whole "switch to another PC" feature; the rows below only show when it's on.
             var switchDetails = new StackPanel { Visibility = S.InputSwitchEnabled ? Visibility.Visible : Visibility.Collapsed };
-            switchDetails.Children.Add(Ui.Separator(14));
-            switchDetails.Children.Add(Row("Other PC's name", "Shown on the switch button.", nameBox));
+            switchDetails.Children.Add(otherPcRows);
             switchDetails.Children.Add(Ui.Separator(14));
             switchDetails.Children.Add(monitorInputs);
-            var switchNote = Note("For each monitor, choose the input your other PC is plugged into, then press Test to check it switches (it comes back after 8 seconds). The panel then gets a button that switches them all at once. Install Switchboard on the other PC too, set up the other way round, and its button switches them back. Your KVM still handles the keyboard and mouse.");
+            var switchNote = Note("Name your other PCs, then for each display choose the input each PC is plugged into and press Test to check it (it comes back after 8 seconds). Turn a display's switch off to leave it alone. The panel gets a button per PC. Install Switchboard on the other PCs too, set up the other way round, so they can switch the displays back. Your KVM still handles the keyboard and mouse.");
             switchNote.Visibility = switchDetails.Visibility;
             var switchSection = new StackPanel();
-            switchSection.Children.Add(Row("Switch displays to another PC",
-                "Adds a button to the panel and tray menu that switches your monitors' inputs to another PC.",
+            switchSection.Children.Add(Row("Switch displays to other PCs",
+                "Adds a button to the panel and tray menu for each PC that switches your monitors' inputs to it.",
                 Ui.Switch(S.InputSwitchEnabled, v =>
                 {
                     S.InputSwitchEnabled = v;
@@ -361,13 +356,68 @@ namespace Switchboard
                     Row("Show brightness sliders", "Uses DDC/CI. If a display is missing, turn DDC/CI on in its on-screen menu.",
                         Ui.Switch(S.ShowBrightness, v => { S.ShowBrightness = v; Save(); }))),
 
-                Group("Switching to Your Other PC", switchSection),
+                Group("Switching to Other PCs", switchSection),
                 switchNote);
 
             if (S.InputSwitchEnabled) LoadMonitorInputs();
             return page;
         }
 
+        /// <summary>The other PCs: a name box each, Remove (when there's more than one), and Add.</summary>
+        void BuildOtherPcRows()
+        {
+            var host = otherPcRows;
+            if (host == null) return;
+            host.Children.Clear();
+            for (int i = 0; i < S.OtherPcs.Count; i++)
+            {
+                var pc = S.OtherPcs[i];
+                var box = new TextBox { Text = pc.Name, Width = 180 };
+                box.LostKeyboardFocus += (s, e) =>
+                {
+                    var v = box.Text.Trim();
+                    pc.Name = v.Length == 0 ? "Other PC" : v;
+                    box.Text = pc.Name;
+                    Save();
+                    RenderMonitorInputs(); // the rows below are labelled with PC names
+                };
+                box.KeyDown += (s, e) => { if (e.Key == Key.Enter) Keyboard.ClearFocus(); };
+
+                var controls = new StackPanel { Orientation = Orientation.Horizontal };
+                controls.Children.Add(box);
+                if (S.OtherPcs.Count > 1)
+                {
+                    var remove = Ui.Pill("Remove", () =>
+                    {
+                        S.OtherPcs.Remove(pc);
+                        foreach (var m in S.Monitors) m.Inputs.Remove(pc.Id);
+                        Save();
+                        BuildOtherPcRows();
+                        RenderMonitorInputs();
+                    }, primary: false);
+                    remove.Margin = new Thickness(8, 0, 0, 0);
+                    controls.Children.Add(remove);
+                }
+                if (i > 0) host.Children.Add(Ui.Separator(14));
+                host.Children.Add(Row(S.OtherPcs.Count > 1 ? "Other PC " + (i + 1) : "Other PC's name", "Shown on its switch button.", controls));
+            }
+            if (S.OtherPcs.Count < AppSettings.MaxOtherPcs)
+            {
+                host.Children.Add(Ui.Separator(14));
+                host.Children.Add(Row("Add another PC", "Switch your displays to up to " + AppSettings.MaxOtherPcs + " other PCs.",
+                    Ui.Pill("Add", () =>
+                    {
+                        S.OtherPcs.Add(new OtherPc { Name = S.OtherPcs.Count == 0 ? "Second PC" : "Third PC" });
+                        Save();
+                        BuildOtherPcRows();
+                        RenderMonitorInputs();
+                    }, primary: false)));
+            }
+        }
+
+        List<(MonitorInfo Mon, int Current, List<int> Supported)> monitorReadings;
+
+        /// <summary>Reads each display's inputs (slow, DDC/CI), then shows the rows.</summary>
         async void LoadMonitorInputs()
         {
             var host = monitorInputs;
@@ -379,6 +429,17 @@ namespace Switchboard
                 return result;
             });
             if (host == null || host != monitorInputs) return; // page changed
+            monitorReadings = rows;
+            RenderMonitorInputs();
+            Save(); // records monitor names
+        }
+
+        /// <summary>One block per display: its on/off switch, then an input choice and Test button for each other PC.</summary>
+        void RenderMonitorInputs()
+        {
+            var host = monitorInputs;
+            var rows = monitorReadings;
+            if (host == null || rows == null) return;
 
             host.Children.Clear();
             if (rows.Count == 0)
@@ -397,14 +458,12 @@ namespace Switchboard
                 int thisPc = Monitors.ThisPcInput(r.Mon, r.Current, r.Supported);
                 var codes = new List<int>(r.Supported);
                 if (codes.Count == 0) codes.AddRange(Monitors.CommonInputs.Select(c => c.Code));
-                if (cfg.OtherInput > 0 && !codes.Contains(cfg.OtherInput)) codes.Add(cfg.OtherInput);
+                foreach (var pc in S.OtherPcs)
+                    if (cfg.InputFor(pc.Id) > 0 && !codes.Contains(cfg.InputFor(pc.Id))) codes.Add(cfg.InputFor(pc.Id));
 
                 var options = new List<(string Label, int Value)> { ("Not set", 0) };
                 foreach (var code in codes)
-                {
-                    string label = Monitors.InputName(code) + (code == thisPc ? "  (this PC)" : "");
-                    options.Add((label, code));
-                }
+                    options.Add((Monitors.InputName(code) + (code == thisPc ? "  (this PC)" : ""), code));
 
                 string sub = thisPc == 0 ? "Couldn't tell which input this PC is on"
                     : thisPc == r.Current ? "This PC is on " + Monitors.InputName(thisPc)
@@ -412,48 +471,68 @@ namespace Switchboard
                 if (r.Mon.IsLg && NvDdc.Available) sub += ". Uses LG's input command too.";
                 if (cfg.OneWay) sub = sub.TrimEnd('.') + ". Once switched, this monitor stops listening to this PC. Switch it back with its input button, or from the other PC.";
 
-                var mon = r.Mon;
-                Button test = null;
-                test = Ui.Pill("Test", async () =>
+                // Per-PC rows, hidden while this display's switch is off.
+                var pcRows = new StackPanel { Visibility = cfg.Switch ? Visibility.Visible : Visibility.Collapsed };
+                foreach (var pc in S.OtherPcs)
                 {
-                    if (cfg.OtherInput <= 0 || thisPc <= 0) return;
-                    test.IsEnabled = false;
-                    test.Content = "Switching…";
-                    await Task.Run(() => Monitors.SetInput(mon, cfg.OtherInput));
-                    for (int left = 8; left > 0; left--)
-                    {
-                        test.Content = "Back in " + left + "…";
-                        await Task.Delay(1000);
-                    }
-                    await Task.Run(() => Monitors.SetInput(mon, thisPc));
+                    pcRows.Children.Add(Ui.Separator(28));
+                    pcRows.Children.Add(PcInputRow(r.Mon, cfg, pc, options, thisPc));
+                }
 
-                    // Some monitors drop their connection to this PC once they switch away, so
-                    // nothing sent from here can reach them. Check, and say so instead of failing silently.
-                    await Task.Delay(3000);
-                    bool back = Monitors.IsConnected(mon.Device);
-                    if (!back)
-                        app.Notify(mon.Name + " didn't come back",
-                            "It stops listening to this PC once it switches. Use its input button to come back, or switch it back from " + S.OtherPcName + ".");
-                    if (cfg.OneWay != !back) { cfg.OneWay = !back; Save(); }
-                    test.Content = "Test";
-                    test.IsEnabled = cfg.OtherInput > 0;
-                    if (host == monitorInputs) LoadMonitorInputs(); // refresh the row's note
-                }, primary: false);
-                test.IsEnabled = cfg.OtherInput > 0 && thisPc > 0;
-                test.ToolTip = "Switches this monitor to the other PC's input, then back after 8 seconds.";
-                test.Margin = new Thickness(8, 0, 0, 0);
-
-                var controls = new StackPanel { Orientation = Orientation.Horizontal };
-                controls.Children.Add(Ui.Popup(options, cfg.OtherInput, v =>
+                host.Children.Add(Row(r.Mon.Name, sub, Ui.Switch(cfg.Switch, v =>
                 {
-                    cfg.OtherInput = v;
-                    test.IsEnabled = v > 0 && thisPc > 0;
+                    cfg.Switch = v;
+                    pcRows.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
                     Save();
-                }));
-                controls.Children.Add(test);
-                host.Children.Add(Row(r.Mon.Name, sub, controls));
+                })));
+                host.Children.Add(pcRows);
             }
-            Save(); // records monitor names
+        }
+
+        FrameworkElement PcInputRow(MonitorInfo mon, MonitorConfig cfg, OtherPc pc, List<(string Label, int Value)> options, int thisPc)
+        {
+            Button test = null;
+            test = Ui.Pill("Test", async () =>
+            {
+                int target = cfg.InputFor(pc.Id);
+                if (target <= 0 || thisPc <= 0) return;
+                test.IsEnabled = false;
+                test.Content = "Switching…";
+                await Task.Run(() => Monitors.SetInput(mon, target));
+                for (int left = 8; left > 0; left--)
+                {
+                    test.Content = "Back in " + left + "…";
+                    await Task.Delay(1000);
+                }
+                await Task.Run(() => Monitors.SetInput(mon, thisPc));
+
+                // Some monitors drop their connection to this PC once they switch away, so
+                // nothing sent from here can reach them. Check, and say so instead of failing silently.
+                await Task.Delay(3000);
+                bool back = Monitors.IsConnected(mon.Device);
+                if (!back)
+                    app.Notify(mon.Name + " didn't come back",
+                        "It stops listening to this PC once it switches. Use its input button to come back, or switch it back from " + pc.Name + ".");
+                bool changed = cfg.OneWay != !back;
+                if (changed) { cfg.OneWay = !back; Save(); }
+                test.Content = "Test";
+                test.IsEnabled = cfg.InputFor(pc.Id) > 0;
+                if (changed) RenderMonitorInputs(); // refresh the display's note
+            }, primary: false);
+            test.IsEnabled = cfg.InputFor(pc.Id) > 0 && thisPc > 0;
+            test.ToolTip = "Switches this display to " + pc.Name + "'s input, then back after 8 seconds.";
+            test.Margin = new Thickness(8, 0, 0, 0);
+
+            var controls = new StackPanel { Orientation = Orientation.Horizontal };
+            controls.Children.Add(Ui.Popup(options, cfg.InputFor(pc.Id), v =>
+            {
+                cfg.SetInputFor(pc.Id, v);
+                test.IsEnabled = v > 0 && thisPc > 0;
+                Save();
+            }));
+            controls.Children.Add(test);
+
+            return new Border { Padding = new Thickness(14, 0, 0, 0), Child = Row(pc.Name, null, controls) }; // indented under its display
         }
 
         // ---------- Keep Awake ----------

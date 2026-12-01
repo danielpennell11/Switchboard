@@ -80,17 +80,8 @@
                     <StackPanel x:Name="MonitorRows" />
                     <TextBlock x:Name="MonitorStatus" Text="Looking for displays…" FontSize="11.5" TextWrapping="Wrap"
                                Foreground="{DynamicResource Text.Secondary}" Margin="0,6,0,0" />
-                    <Button x:Name="SwitchInputButton" Style="{StaticResource RowButton}" Margin="-6,8,-6,-6"
-                            Click="SwitchInput_Click" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal">
-                            <Grid Width="28" Height="28">
-                                <Ellipse Fill="{DynamicResource Circle.Off}" />
-                                <local:Glyph Data="{StaticResource I.Switch}" Size="13" />
-                            </Grid>
-                            <TextBlock x:Name="SwitchInputText" Text="Switch Displays to Second PC"
-                                       VerticalAlignment="Center" Margin="10,0,0,0" />
-                        </StackPanel>
-                    </Button>
+                    <!-- One "Switch Displays to …" button per other PC, built in code. -->
+                    <StackPanel x:Name="SwitchButtons" Margin="-6,8,-6,-6" Visibility="Collapsed" />
                 </StackPanel>
             </Border>
 
