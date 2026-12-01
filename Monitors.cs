@@ -201,11 +201,16 @@ namespace Switchboard
             return m.ReportedInput == 0; // says 0: the standard command won't work. No answer (-1): don't guess.
         }
 
-        /// <summary>Records what a reading showed about the monitor, so the choice sticks even when it can't be read later.</summary>
+        /// <summary>
+        /// Records what a reading showed about the monitor, so the choice holds when it can't be read later.
+        /// Deliberately one-way: once a monitor has reported a real input it never gets LG's command again,
+        /// even if a later reading comes back as 0. Only the user can turn it back on (Settings › Displays).
+        /// </summary>
         public static void Learn(MonitorInfo m, MonitorConfig cfg, int reported)
         {
-            if (!m.IsLg || cfg == null || reported < 0) return;
-            cfg.LgCommand = reported == 0;
+            if (!m.IsLg || cfg == null || cfg.LgCommandSetByUser || reported < 0) return;
+            if (reported > 0) cfg.LgCommand = false;
+            else if (cfg.LgCommand == null) cfg.LgCommand = true;
         }
 
         /// <summary>

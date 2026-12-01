@@ -425,7 +425,11 @@ namespace Switchboard
             {
                 var result = new List<(MonitorInfo Mon, int Current, List<int> Supported)>();
                 foreach (var m in Monitors.Refresh().Where(x => x.Ddc))
-                    result.Add((m, Monitors.GetInput(m), Monitors.GetSupportedInputs(m)));
+                {
+                    int current = Monitors.GetInput(m);
+                    if (current < 0) current = m.ReportedInput; // read a moment ago; some monitors miss a second read
+                    result.Add((m, current, Monitors.GetSupportedInputs(m)));
+                }
                 return result;
             });
             if (host == null || host != monitorInputs) return; // page changed
@@ -474,6 +478,27 @@ namespace Switchboard
 
                 // Per-PC rows, hidden while this display's switch is off.
                 var pcRows = new StackPanel { Visibility = cfg.Switch ? Visibility.Visible : Visibility.Collapsed };
+                if (r.Mon.IsLg && NvDdc.Available)
+                {
+                    // Visible, user-overridable choice. LG's command is only for LG monitors that ignore the standard
+                    // one; on some older ones (24UD58) it leaves the monitor stuck on the other input until a factory reset.
+                    var lgChoices = new List<(string Label, bool Value)> { ("Standard", false), ("Standard + LG's own", true) };
+                    var mon = r.Mon;
+                    pcRows.Children.Add(Ui.Separator(28));
+                    pcRows.Children.Add(new Border
+                    {
+                        Padding = new Thickness(14, 0, 0, 0),
+                        Child = Row("Input command",
+                            "Only use LG's own command if this display ignores the standard one. On some older LG models it leaves the display stuck on the other input.",
+                            Ui.Popup(lgChoices, Monitors.NeedsLgCommand(mon, cfg), v =>
+                            {
+                                cfg.LgCommand = v;
+                                cfg.LgCommandSetByUser = true;
+                                Save();
+                                RenderMonitorInputs(); // refresh the display's note
+                            })),
+                    });
+                }
                 foreach (var pc in S.OtherPcs)
                 {
                     pcRows.Children.Add(Ui.Separator(28));

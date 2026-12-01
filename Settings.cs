@@ -48,6 +48,8 @@ namespace Switchboard
         /// switches the picture without updating the monitor's menu, which then ignores the switch back.
         /// </summary>
         public bool? LgCommand { get; set; }
+        /// <summary>The user chose <see cref="LgCommand"/> in Settings; readings never change it then.</summary>
+        public bool LgCommandSetByUser { get; set; }
     }
 
     public sealed class AppSettings
