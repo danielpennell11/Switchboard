@@ -1,0 +1,277 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace Switchboard
+{
+    internal sealed class MonitorInfo
+    {
+        public string Key = "";
+        public string Name = "";
+        public IntPtr Handle;
+        public bool Ddc;
+        public int Brightness = -1;
+        public int MaxBrightness = 100;
+        internal bool Disposed;
+
+        // brightness write queue
+        internal int Pending = -1;
+        internal bool Writing;
+        internal readonly object Gate = new object();
+    }
+
+    /// <summary>Talks to monitors over DDC/CI (the same channel as their on-screen menu buttons).</summary>
+    internal static class Monitors
+    {
+        static readonly object Io = new object();
+        static List<MonitorInfo> current = new List<MonitorInfo>();
+
+        public static readonly (int Code, string Name)[] CommonInputs =
+        {
+            (0x0F, "DisplayPort 1"),
+            (0x10, "DisplayPort 2"),
+            (0x11, "HDMI 1"),
+            (0x12, "HDMI 2"),
+            (0x1B, "USB-C"),
+            (0x03, "DVI 1"),
+            (0x04, "DVI 2"),
+            (0x01, "VGA"),
+        };
+
+        public static string InputName(int code)
+        {
+            foreach (var c in CommonInputs) if (c.Code == code) return c.Name;
+            switch (code)
+            {
+                case 0x02: return "VGA 2";
+                case 0x13: return "HDMI 3";
+                case 0x19: return "USB-C 2";
+                case 0x0E: return "Component";
+            }
+            return "Input 0x" + code.ToString("X2");
+        }
+
+        sealed class TargetName { public string Friendly; public string Path; }
+
+        public static List<MonitorInfo> Current
+        {
+            get { lock (Io) return current.ToList(); }
+        }
+
+        /// <summary>Re-enumerates every display. Slow (DDC/CI); call off the UI thread.</summary>
+        public static List<MonitorInfo> Refresh()
+        {
+            lock (Io)
+            {
+                ReleaseLocked();
+                var result = new List<MonitorInfo>();
+                var names = TargetNames();
+
+                var hmons = new List<IntPtr>();
+                Native.MonitorEnumProc proc = (h, dc, r, d) => { hmons.Add(h); return true; };
+                Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero);
+                GC.KeepAlive(proc);
+
+                int n = 0;
+                foreach (var hm in hmons)
+                {
+                    var mi = new Native.MONITORINFOEX { cbSize = Marshal.SizeOf<Native.MONITORINFOEX>() };
+                    Native.GetMonitorInfo(hm, ref mi);
+                    names.TryGetValue(mi.szDevice ?? "", out var targets);
+
+                    if (!Native.GetNumberOfPhysicalMonitorsFromHMONITOR(hm, out uint count) || count == 0) continue;
+                    var arr = new Native.PHYSICAL_MONITOR[count];
+                    if (!Native.GetPhysicalMonitorsFromHMONITOR(hm, count, arr)) continue;
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        n++;
+                        var t = targets != null && i < targets.Count ? targets[i] : null;
+                        var m = new MonitorInfo { Handle = arr[i].hPhysicalMonitor };
+
+                        string desc = arr[i].szPhysicalMonitorDescription;
+                        if (t != null && !string.IsNullOrWhiteSpace(t.Friendly)) m.Name = t.Friendly.Trim();
+                        else if (!string.IsNullOrWhiteSpace(desc) && !desc.Contains("Generic")) m.Name = desc.Trim();
+                        else m.Name = "Display " + n;
+
+                        m.Key = t != null && !string.IsNullOrWhiteSpace(t.Path) ? t.Path : (mi.szDevice + "#" + i);
+
+                        if (ReadVcp(m.Handle, 0x10, out uint cur, out uint max) && max > 0)
+                        {
+                            m.Ddc = true;
+                            m.MaxBrightness = (int)max;
+                            m.Brightness = (int)Math.Round(cur * 100.0 / max);
+                        }
+                        result.Add(m);
+                    }
+                }
+
+                // Two identical monitors: "LG ULTRAFINE" and "LG ULTRAFINE (2)"
+                foreach (var g in result.GroupBy(x => x.Name).Where(g => g.Count() > 1))
+                {
+                    int k = 1;
+                    foreach (var m in g) { if (k > 1) m.Name += " (" + k + ")"; k++; }
+                }
+
+                current = result;
+                return result.ToList();
+            }
+        }
+
+        static bool ReadVcp(IntPtr h, byte code, out uint cur, out uint max)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (Native.GetVCPFeatureAndVCPFeatureReply(h, code, IntPtr.Zero, out cur, out max)) return true;
+                System.Threading.Thread.Sleep(40);
+            }
+            cur = max = 0;
+            return false;
+        }
+
+        public static void QueueBrightness(MonitorInfo m, int percent)
+        {
+            lock (m.Gate)
+            {
+                m.Pending = Math.Clamp(percent, 0, 100);
+                if (m.Writing) return;
+                m.Writing = true;
+            }
+            Task.Run(async () =>
+            {
+                while (true)
+                {
+                    int v;
+                    lock (m.Gate)
+                    {
+                        if (m.Pending < 0) { m.Writing = false; return; }
+                        v = m.Pending;
+                        m.Pending = -1;
+                    }
+                    SetBrightness(m, v);
+                    await Task.Delay(60);
+                }
+            });
+        }
+
+        public static bool SetBrightness(MonitorInfo m, int percent)
+        {
+            lock (Io)
+            {
+                if (m.Disposed || !m.Ddc) return false;
+                uint v = (uint)Math.Round(percent / 100.0 * m.MaxBrightness);
+                bool ok = Native.SetVCPFeature(m.Handle, 0x10, v);
+                if (ok) m.Brightness = percent;
+                return ok;
+            }
+        }
+
+        public static bool SetInput(MonitorInfo m, int code)
+        {
+            lock (Io)
+            {
+                if (m.Disposed) return false;
+                return Native.SetVCPFeature(m.Handle, 0x60, (uint)code);
+            }
+        }
+
+        public static int GetInput(MonitorInfo m)
+        {
+            lock (Io)
+            {
+                if (m.Disposed) return -1;
+                return ReadVcp(m.Handle, 0x60, out uint cur, out _) ? (int)(cur & 0xFF) : -1;
+            }
+        }
+
+        /// <summary>Inputs the monitor says it has, from its capabilities string. Takes a second or two.</summary>
+        public static List<int> GetSupportedInputs(MonitorInfo m)
+        {
+            var list = new List<int>();
+            lock (Io)
+            {
+                if (m.Disposed) return list;
+                try
+                {
+                    if (!Native.GetCapabilitiesStringLength(m.Handle, out uint len) || len == 0) return list;
+                    var buf = new byte[len];
+                    if (!Native.CapabilitiesRequestAndCapabilitiesReply(m.Handle, buf, len)) return list;
+                    string caps = Encoding.ASCII.GetString(buf).TrimEnd('\0');
+                    var match = Regex.Match(caps, @"(?<![0-9A-Fa-f])60\s*\(\s*([0-9A-Fa-f\s]+)\)");
+                    if (match.Success)
+                    {
+                        foreach (var tok in match.Groups[1].Value.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            if (int.TryParse(tok, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int code) && code > 0 && !list.Contains(code))
+                                list.Add(code);
+                        }
+                    }
+                }
+                catch { }
+            }
+            return list;
+        }
+
+        public static void ReleaseAll()
+        {
+            lock (Io) ReleaseLocked();
+        }
+
+        static void ReleaseLocked()
+        {
+            foreach (var m in current)
+            {
+                m.Disposed = true;
+                if (m.Handle != IntPtr.Zero) Native.DestroyPhysicalMonitor(m.Handle);
+                m.Handle = IntPtr.Zero;
+            }
+            current = new List<MonitorInfo>();
+        }
+
+        static Dictionary<string, List<TargetName>> TargetNames()
+        {
+            var map = new Dictionary<string, List<TargetName>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                const uint QDC_ONLY_ACTIVE_PATHS = 2;
+                if (Native.GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint np, out uint nm) != 0) return map;
+                var paths = new Native.DC_PATH_INFO[np];
+                var modes = new Native.DC_MODE_INFO[nm];
+                if (Native.QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0) return map;
+
+                for (int i = 0; i < np; i++)
+                {
+                    var p = paths[i];
+
+                    var src = new Native.DC_SOURCE_NAME();
+                    src.header.type = 1; // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+                    src.header.size = (uint)Marshal.SizeOf<Native.DC_SOURCE_NAME>();
+                    src.header.adapterId = p.sourceInfo.adapterId;
+                    src.header.id = p.sourceInfo.id;
+                    if (Native.DisplayConfigGetDeviceInfo(ref src) != 0) continue;
+
+                    var tgt = new Native.DC_TARGET_NAME();
+                    tgt.header.type = 2; // DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME
+                    tgt.header.size = (uint)Marshal.SizeOf<Native.DC_TARGET_NAME>();
+                    tgt.header.adapterId = p.targetInfo.adapterId;
+                    tgt.header.id = p.targetInfo.id;
+                    if (Native.DisplayConfigGetDeviceInfo(ref tgt) != 0) continue;
+
+                    string gdi = src.viewGdiDeviceName ?? "";
+                    if (!map.TryGetValue(gdi, out var list)) map[gdi] = list = new List<TargetName>();
+                    list.Add(new TargetName { Friendly = tgt.monitorFriendlyDeviceName, Path = tgt.monitorDevicePath });
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Display names unavailable: " + ex.Message);
+            }
+            return map;
+        }
+    }
+}

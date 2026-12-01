@@ -1,0 +1,204 @@
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
+
+namespace Switchboard
+{
+    /// <summary>
+    /// Turns the displays off the same way Windows does when the "Turn off my screen after"
+    /// timer runs out: the request goes to the Windows power manager (SC_MONITORPOWER),
+    /// which puts every display into standby. Any key press, click or mouse move wakes them,
+    /// and the PC keeps running and sleeps on its own timer exactly as before.
+    /// </summary>
+    internal sealed class DisplayPower
+    {
+        const int GuardMs = 2500;
+        const int MaxReissues = 3;
+
+        readonly MessageWindow msg;
+        readonly Func<AppSettings> settings;
+        readonly KeepAwake awake;
+
+        bool busy;
+        DateTime offAt = DateTime.MinValue;
+        int reissues;
+        volatile bool realInput;
+        InputWatch watch;
+
+        public bool DisplaysOn { get; private set; } = true;
+        public event Action Changed;
+
+        public DisplayPower(MessageWindow msg, Func<AppSettings> settings, KeepAwake awake)
+        {
+            this.msg = msg;
+            this.settings = settings;
+            this.awake = awake;
+            msg.DisplayState += OnDisplayState;
+        }
+
+        public async void TurnOff()
+        {
+            if (busy) return;
+            busy = true;
+            try
+            {
+                // Releasing a key or mouse button is input and would wake the displays straight
+                // back up, so wait until everything is let go, then for the chosen delay.
+                await WaitForInputRelease();
+                var s = settings();
+                bool overlay = false;
+                if (s.GoodnightEnabled)
+                {
+                    // The goodnight screen takes the place of the delay.
+                    if (!await GoodnightOverlay.Play(s.GoodnightName)) return; // cancelled
+                    overlay = true;
+                }
+                else
+                {
+                    int delay = Math.Max(0, s.DisplayOffDelayMs);
+                    if (delay > 0) await Task.Delay(delay);
+                }
+
+                // Keep Awake: stop asking for the displays to stay on while they're off,
+                // but keep the PC itself awake.
+                awake.SuspendDisplay(true);
+
+                realInput = false;
+                reissues = 0;
+                offAt = DateTime.UtcNow;
+
+                if (s.WiggleGuard)
+                {
+                    watch?.Dispose();
+                    watch = new InputWatch(() => realInput = true);
+                    _ = EndGuardLater();
+                }
+
+                Post();
+                if (overlay) _ = CloseOverlayLater();
+
+                if (s.LockOnDisplayOff)
+                {
+                    await Task.Delay(400);
+                    Native.LockWorkStation();
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Turn off displays failed: " + ex);
+            }
+            finally
+            {
+                busy = false;
+            }
+        }
+
+        void Post()
+        {
+            Native.PostMessage(msg.Handle, Native.WM_SYSCOMMAND, (IntPtr)Native.SC_MONITORPOWER, (IntPtr)2);
+        }
+
+        /// <summary>
+        /// Keeps the black overlay up until the monitors have actually gone dark,
+        /// so there's no flash of the desktop in between.
+        /// </summary>
+        async Task CloseOverlayLater()
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 2500 && DisplaysOn) await Task.Delay(50);
+            await Task.Delay(DisplaysOn ? 0 : 400);
+            GoodnightOverlay.Hide();
+        }
+
+        async Task EndGuardLater()
+        {
+            await Task.Delay(GuardMs);
+            watch?.Dispose();
+            watch = null;
+        }
+
+        void OnDisplayState(int state)
+        {
+            bool on = state != 0; // 2 = dimmed still counts as on
+            if (on && !DisplaysOn)
+            {
+                bool inGuard = (DateTime.UtcNow - offAt).TotalMilliseconds < GuardMs;
+                if (inGuard && watch != null && !realInput && reissues < MaxReissues)
+                {
+                    // Woken by a small mouse bump right after turning off: put them back to sleep.
+                    reissues++;
+                    Post();
+                    return;
+                }
+                awake.SuspendDisplay(false);
+            }
+
+            if (DisplaysOn != on)
+            {
+                DisplaysOn = on;
+                Changed?.Invoke();
+            }
+        }
+
+        static async Task WaitForInputRelease()
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 4000)
+            {
+                bool anyDown = false;
+                for (int vk = 1; vk < 255; vk++)
+                {
+                    if ((Native.GetAsyncKeyState(vk) & 0x8000) != 0) { anyDown = true; break; }
+                }
+                if (!anyDown) return;
+                await Task.Delay(25);
+            }
+        }
+    }
+
+    /// <summary>Watches (never blocks) keyboard and mouse input for a short time.</summary>
+    internal sealed class InputWatch : IDisposable
+    {
+        readonly Native.HookProc kbProc, msProc;
+        readonly Action onRealInput;
+        IntPtr kbHook, msHook;
+
+        public InputWatch(Action onRealInput)
+        {
+            this.onRealInput = onRealInput;
+            kbProc = KeyboardProc;
+            msProc = MouseProc;
+            IntPtr mod = Native.GetModuleHandle(null);
+            kbHook = Native.SetWindowsHookEx(13 /* WH_KEYBOARD_LL */, kbProc, mod, 0);
+            msHook = Native.SetWindowsHookEx(14 /* WH_MOUSE_LL */, msProc, mod, 0);
+        }
+
+        IntPtr KeyboardProc(int code, IntPtr wParam, IntPtr lParam)
+        {
+            if (code >= 0)
+            {
+                int m = wParam.ToInt32();
+                if (m == 0x0100 || m == 0x0104) onRealInput(); // WM_KEYDOWN, WM_SYSKEYDOWN
+            }
+            return Native.CallNextHookEx(kbHook, code, wParam, lParam);
+        }
+
+        IntPtr MouseProc(int code, IntPtr wParam, IntPtr lParam)
+        {
+            if (code >= 0)
+            {
+                int m = wParam.ToInt32();
+                // Button presses and wheel count as "I meant it". Plain moves don't.
+                if (m == 0x0201 || m == 0x0204 || m == 0x0207 || m == 0x020A || m == 0x020B || m == 0x020E)
+                    onRealInput();
+            }
+            return Native.CallNextHookEx(msHook, code, wParam, lParam);
+        }
+
+        public void Dispose()
+        {
+            if (kbHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(kbHook); kbHook = IntPtr.Zero; }
+            if (msHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(msHook); msHook = IntPtr.Zero; }
+        }
+    }
+}

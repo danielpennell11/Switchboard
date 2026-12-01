@@ -1,0 +1,549 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using WF = System.Windows.Forms;
+
+namespace Switchboard
+{
+    public partial class App : Application
+    {
+        const string InstanceName = @"Local\Switchboard.Instance";
+        const string ShowEventName = @"Local\Switchboard.Show";
+        const string OffEventName = @"Local\Switchboard.DisplaysOff";
+
+        public const int HotkeyDisplaysOff = 1, HotkeyPanel = 2, HotkeyKeepAwake = 3;
+
+        internal AppSettings Settings { get; private set; }
+        internal MessageWindow Msg { get; private set; }
+        internal DisplayPower Power { get; private set; }
+        internal KeepAwake Awake { get; private set; }
+        internal Updater Updates { get; private set; }
+
+        internal event Action ShortcutsChanged;
+        internal event Action SettingsChanged;
+
+        PanelWindow panel;
+        SettingsWindow settingsWindow;
+        WF.NotifyIcon tray;
+        WF.ToolStripMenuItem trayAwake, traySwitch, trayUpdate;
+        Mutex mutex;
+        EventWaitHandle showEvent, offEvent;
+        bool hotkeysSuspended;
+        bool quitting;
+
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            base.OnStartup(e);
+
+            bool wantOff = e.Args.Any(a => a.Equals("--displays-off", StringComparison.OrdinalIgnoreCase) || a.Equals("/off", StringComparison.OrdinalIgnoreCase));
+            bool background = e.Args.Any(a => a.Equals("--background", StringComparison.OrdinalIgnoreCase));
+
+            mutex = new Mutex(true, InstanceName, out bool first);
+            if (!first)
+            {
+                // Already running: hand the request to it.
+                try
+                {
+                    using var ev = EventWaitHandle.OpenExisting(wantOff ? OffEventName : ShowEventName);
+                    ev.Set();
+                }
+                catch { }
+                mutex.Dispose();
+                mutex = null;
+                Shutdown();
+                return;
+            }
+
+            DispatcherUnhandledException += (s, a) =>
+            {
+                Log("Unhandled: " + a.Exception);
+                a.Handled = true;
+            };
+            AppDomain.CurrentDomain.UnhandledException += (s, a) => Log("Fatal: " + a.ExceptionObject);
+            TaskScheduler.UnobservedTaskException += (s, a) => { Log("Task: " + a.Exception); a.SetObserved(); };
+
+            WF.Application.EnableVisualStyles();
+
+            Settings = SettingsStore.Load();
+            Theme.Apply(Settings.Theme);
+
+            Msg = new MessageWindow();
+            Awake = new KeepAwake(() => Settings);
+            Power = new DisplayPower(Msg, () => Settings, Awake);
+
+            Msg.Hotkey += OnHotkey;
+            Msg.ThemeChanged += () => Theme.Refresh();
+            Theme.Changed += UpdateTrayIcon;
+            Awake.Changed += UpdateTrayIcon;
+            Awake.Ended += OnAwakeEnded;
+
+            if (Settings.FirstRun) SeedShortcuts();
+
+            CreateTray();
+            RegisterHotkeys(notifyOnFailure: true);
+            ApplyLaunchAtLogin();
+
+            showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            offEvent = new EventWaitHandle(false, EventResetMode.AutoReset, OffEventName);
+            ThreadPool.RegisterWaitForSingleObject(showEvent, (s, t) => Dispatcher.BeginInvoke(new Action(ShowPanel)), null, -1, false);
+            ThreadPool.RegisterWaitForSingleObject(offEvent, (s, t) => Dispatcher.BeginInvoke(new Action(() => Power.TurnOff())), null, -1, false);
+
+            panel = new PanelWindow(this);
+
+            // Install downloaded updates only when nothing would be interrupted.
+            Updates = new Updater
+            {
+                CanRestartNow = () => !Awake.IsOn && Power.DisplaysOn && !GoodnightOverlay.IsShowing
+                    && !panel.IsVisible && settingsWindow == null,
+                ExitApp = Quit,
+            };
+
+            // Build the goodnight screen in the background so its first use is smooth.
+            Dispatcher.InvokeAsync(async () =>
+            {
+                await Task.Delay(1500);
+                if (Settings.GoodnightEnabled) GoodnightOverlay.Warmup();
+            });
+            Msg.DisplaysChanged += () => Dispatcher.InvokeAsync(async () =>
+            {
+                await Task.Delay(1500);
+                if (Settings.GoodnightEnabled) GoodnightOverlay.Warmup();
+            });
+
+            if (wantOff)
+            {
+                Power.TurnOff();
+            }
+            else if (Settings.FirstRun)
+            {
+                Settings.FirstRun = false;
+                SaveSettings();
+                Notify("Switchboard is in your tray", "Click its icon, or press " + PrettyHotkey(Settings.HotkeyPanel) + ", to open it.");
+                ShowPanel();
+            }
+            else if (!background)
+            {
+                ShowPanel();
+            }
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            Cleanup();
+            base.OnExit(e);
+        }
+
+        void Cleanup()
+        {
+            try
+            {
+                if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+                if (Msg != null)
+                {
+                    for (int id = 1; id <= 3; id++) Native.UnregisterHotKey(Msg.Handle, id);
+                }
+                Native.SetThreadExecutionState(0x80000000); // release any keep-awake request
+                Monitors.ReleaseAll();
+            }
+            catch { }
+            try
+            {
+                var m = mutex;
+                mutex = null;
+                m?.ReleaseMutex();
+                m?.Dispose();
+            }
+            catch { }
+        }
+
+        internal void Quit()
+        {
+            if (quitting) return;
+            quitting = true;
+            Cleanup();
+            Msg?.Dispose();
+            Shutdown();
+        }
+
+        // ---------- settings ----------
+
+        internal void SaveSettings()
+        {
+            SettingsStore.Save(Settings);
+            SettingsChanged?.Invoke();
+        }
+
+        internal void ApplyLaunchAtLogin()
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+                if (Settings.LaunchAtLogin && !string.IsNullOrEmpty(Environment.ProcessPath))
+                    k.SetValue("Switchboard", "\"" + Environment.ProcessPath + "\" --background");
+                else
+                    k.DeleteValue("Switchboard", false);
+            }
+            catch (Exception ex) { Log("Launch at login: " + ex.Message); }
+        }
+
+        /// <summary>Called by the uninstaller so Windows doesn't try to start a removed copy.</summary>
+        internal static void RemoveLaunchAtLogin()
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+                k?.DeleteValue("Switchboard", false);
+            }
+            catch { }
+        }
+
+        internal async void CheckForUpdates()
+        {
+            if (Updates == null) return;
+            if (Updates.Ready != null) { Updates.InstallNow(); return; }
+            Notify("Switchboard", await Updates.CheckAsync());
+        }
+
+        internal void ReapplyGlass()
+        {
+            panel?.ApplyGlass();
+            settingsWindow?.ApplyGlass();
+        }
+
+        // ---------- hotkeys ----------
+
+        /// <summary>Returns the hotkeys that another app already owns.</summary>
+        internal List<string> RegisterHotkeys(bool notifyOnFailure = false)
+        {
+            var failed = new List<string>();
+            if (Msg == null) return failed;
+            if (!Hotkeys.Register(Msg.Handle, HotkeyDisplaysOff, Settings.HotkeyDisplaysOff)) failed.Add(Settings.HotkeyDisplaysOff);
+            if (!Hotkeys.Register(Msg.Handle, HotkeyPanel, Settings.HotkeyPanel)) failed.Add(Settings.HotkeyPanel);
+            if (!Hotkeys.Register(Msg.Handle, HotkeyKeepAwake, Settings.HotkeyKeepAwake)) failed.Add(Settings.HotkeyKeepAwake);
+            if (notifyOnFailure && failed.Count > 0)
+                Notify("Shortcut already in use", string.Join(", ", failed) + " is taken by another app. Pick a different one in Settings › General.");
+            return failed;
+        }
+
+        internal void SuspendHotkeys(bool suspend)
+        {
+            if (suspend == hotkeysSuspended) return;
+            hotkeysSuspended = suspend;
+            if (suspend)
+            {
+                for (int id = 1; id <= 3; id++) Native.UnregisterHotKey(Msg.Handle, id);
+            }
+            else
+            {
+                RegisterHotkeys(notifyOnFailure: true);
+            }
+        }
+
+        internal static string PrettyHotkey(string hk) => string.IsNullOrWhiteSpace(hk) ? "" : hk.Replace("+", " + ");
+
+        void OnHotkey(int id)
+        {
+            switch (id)
+            {
+                case HotkeyDisplaysOff: Power.TurnOff(); break;
+                case HotkeyPanel: panel.Toggle(); break;
+                case HotkeyKeepAwake: ToggleAwake(); break;
+            }
+        }
+
+        // ---------- actions ----------
+
+        internal void ShowPanel() => panel?.ShowPanel();
+
+        internal void ToggleAwake()
+        {
+            if (Awake.IsOn) Awake.Stop();
+            else Awake.Start(Settings.KeepAwakeDefaultMinutes);
+        }
+
+        void OnAwakeEnded(bool renders)
+        {
+            if (!renders) return;
+            string when = DateTime.Now.ToString("h:mm tt");
+            switch (Settings.RenderFinishedAction)
+            {
+                case "DisplaysOff":
+                    Notify("Render finished", "Keep Awake turned off at " + when + ". Turning off displays.");
+                    Power.TurnOff();
+                    break;
+                case "Sleep":
+                    Notify("Render finished", "Keep Awake turned off at " + when + ". Going to sleep.");
+                    Dispatcher.InvokeAsync(async () =>
+                    {
+                        await Task.Delay(5000);
+                        WF.Application.SetSuspendState(WF.PowerState.Suspend, false, false);
+                    });
+                    break;
+                default:
+                    Notify("Render finished", "Keep Awake turned off at " + when + ".");
+                    break;
+            }
+        }
+
+        internal void SwitchInputs()
+        {
+            var configs = Settings.Monitors.Where(m => m.OtherInput > 0).ToList();
+            if (configs.Count == 0)
+            {
+                ShowSettings("Displays");
+                return;
+            }
+            panel?.HidePanel();
+            Task.Run(() =>
+            {
+                var mons = Monitors.Current;
+                if (mons.Count == 0 || mons.Any(m => m.Disposed)) mons = Monitors.Refresh();
+                int done = 0;
+                foreach (var c in configs)
+                {
+                    var m = mons.FirstOrDefault(x => string.Equals(x.Key, c.Key, StringComparison.OrdinalIgnoreCase));
+                    if (m != null && Monitors.SetInput(m, c.OtherInput)) done++;
+                }
+                if (done == 0)
+                    Dispatcher.BeginInvoke(new Action(() => Notify("Couldn't switch inputs", "The displays didn't respond. Check that DDC/CI is on in their menus.")));
+            });
+        }
+
+        // ---------- shortcuts ----------
+
+        internal void AddShortcut(string target, string name = null)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return;
+            target = target.Trim().Trim('"');
+            if (Settings.Shortcuts.Any(s => string.Equals(s.Target, target, StringComparison.OrdinalIgnoreCase))) return;
+            Settings.Shortcuts.Add(new ShortcutItem { Target = target, Name = string.IsNullOrWhiteSpace(name) ? ShellIcons.NameFor(target) : name.Trim() });
+            SaveSettings();
+            ShortcutsChanged?.Invoke();
+        }
+
+        internal void RemoveShortcut(ShortcutItem s)
+        {
+            Settings.Shortcuts.Remove(s);
+            SaveSettings();
+            ShortcutsChanged?.Invoke();
+        }
+
+        internal void MoveShortcut(ShortcutItem s, int delta)
+        {
+            var list = Settings.Shortcuts;
+            int i = list.IndexOf(s), j = i + delta;
+            if (i < 0 || j < 0 || j >= list.Count) return;
+            list.RemoveAt(i);
+            list.Insert(j, s);
+            SaveSettings();
+            ShortcutsChanged?.Invoke();
+        }
+
+        internal void ShortcutsEdited()
+        {
+            SaveSettings();
+            ShortcutsChanged?.Invoke();
+        }
+
+        internal void Launch(ShortcutItem s)
+        {
+            try
+            {
+                string target = Environment.ExpandEnvironmentVariables(s.Target);
+                var psi = new ProcessStartInfo(target) { UseShellExecute = true };
+                if (!string.IsNullOrWhiteSpace(s.Arguments)) psi.Arguments = s.Arguments;
+                if (File.Exists(target)) psi.WorkingDirectory = Path.GetDirectoryName(target);
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                Notify("Couldn't open " + s.Name, ex.Message);
+            }
+        }
+
+        internal static void Reveal(string target)
+        {
+            try
+            {
+                string path = Environment.ExpandEnvironmentVariables(target);
+                if (File.Exists(path) || Directory.Exists(path))
+                    Process.Start("explorer.exe", "/select,\"" + path + "\"");
+            }
+            catch { }
+        }
+
+        void SeedShortcuts()
+        {
+            try
+            {
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string sesi = Path.Combine(pf, "Side Effects Software");
+                if (Directory.Exists(sesi))
+                {
+                    var best = Directory.GetDirectories(sesi, "Houdini *")
+                        .Select(d => (dir: d, ver: ParseVersion(Path.GetFileName(d).Substring(8))))
+                        .Where(x => x.ver != null)
+                        .OrderByDescending(x => x.ver)
+                        .FirstOrDefault();
+                    if (best.dir != null)
+                    {
+                        foreach (var exe in new[] { "houdinifx.exe", "houdini.exe", "houdinicore.exe" })
+                        {
+                            string p = Path.Combine(best.dir, "bin", exe);
+                            if (File.Exists(p)) { Settings.Shortcuts.Add(new ShortcutItem { Name = "Houdini", Target = p }); break; }
+                        }
+                    }
+                }
+                string resolve = Path.Combine(pf, @"Blackmagic Design\DaVinci Resolve\Resolve.exe");
+                if (File.Exists(resolve)) Settings.Shortcuts.Add(new ShortcutItem { Name = "Resolve", Target = resolve });
+            }
+            catch (Exception ex) { Log("Seeding shortcuts: " + ex.Message); }
+        }
+
+        static Version ParseVersion(string s) => Version.TryParse(s.Trim(), out var v) ? v : null;
+
+        // ---------- settings window ----------
+
+        internal void ShowSettings(string page)
+        {
+            panel?.HidePanel();
+            if (settingsWindow == null)
+            {
+                settingsWindow = new SettingsWindow(this);
+                settingsWindow.Closed += (s, e) => settingsWindow = null;
+                settingsWindow.Show();
+            }
+            if (settingsWindow.WindowState == WindowState.Minimized) settingsWindow.WindowState = WindowState.Normal;
+            settingsWindow.Activate();
+            if (page != null) settingsWindow.ShowPage(page);
+        }
+
+        // ---------- tray ----------
+
+        void CreateTray()
+        {
+            tray = new WF.NotifyIcon { Text = "Switchboard", Visible = true };
+            UpdateTrayIcon();
+
+            var menu = new WF.ContextMenuStrip
+            {
+                Renderer = new TrayRenderer(),
+                Font = new System.Drawing.Font("Segoe UI", 9.5f),
+                Padding = new WF.Padding(4),
+                ShowCheckMargin = true,
+                ShowImageMargin = false,
+            };
+            menu.Items.Add(TrayItem("Turn Off Displays", () => Power.TurnOff()));
+            trayAwake = TrayItem("Keep Awake", ToggleAwake);
+            menu.Items.Add(trayAwake);
+            traySwitch = TrayItem("Switch Displays", SwitchInputs);
+            menu.Items.Add(traySwitch);
+            menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(TrayItem("Settings…", () => ShowSettings(null)));
+            trayUpdate = TrayItem("Check for Updates", CheckForUpdates);
+            menu.Items.Add(trayUpdate);
+            menu.Items.Add(TrayItem("Quit Switchboard", Quit));
+            menu.Opening += (s, e) =>
+            {
+                trayAwake.Checked = Awake.IsOn;
+                trayAwake.Text = Awake.IsOn ? "Keep Awake  ·  " + Awake.Status : "Keep Awake";
+                traySwitch.Visible = Settings.HasInputSwitch;
+                traySwitch.Text = "Switch Displays to " + Settings.OtherPcName;
+                trayUpdate.Visible = Updates != null && Updates.Enabled;
+                trayUpdate.Text = Updates?.Ready is { } ready ? "Restart to Update to " + ready.Version : "Check for Updates";
+                menu.BackColor = Theme.IsDark ? System.Drawing.Color.FromArgb(43, 43, 45) : System.Drawing.Color.FromArgb(249, 249, 250);
+            };
+            tray.ContextMenuStrip = menu;
+            tray.MouseClick += (s, e) => { if (e.Button == WF.MouseButtons.Left) panel?.Toggle(); };
+            tray.BalloonTipClicked += (s, e) => ShowPanel();
+        }
+
+        static WF.ToolStripMenuItem TrayItem(string text, Action click)
+        {
+            var item = new WF.ToolStripMenuItem(text) { Padding = new WF.Padding(4, 3, 4, 3) };
+            item.Click += (s, e) => click();
+            return item;
+        }
+
+        string trayIconName;
+
+        void UpdateTrayIcon()
+        {
+            if (tray == null) return;
+            string name = (Theme.TaskbarDark() ? "tray-dark" : "tray-light") + (Awake != null && Awake.IsOn ? "-on" : "") + ".ico";
+            if (name != trayIconName) try
+            {
+                trayIconName = name;
+                using var s = Resource(name);
+                if (s != null)
+                {
+                    var old = tray.Icon;
+                    tray.Icon = new System.Drawing.Icon(s, WF.SystemInformation.SmallIconSize);
+                    old?.Dispose();
+                }
+            }
+            catch (Exception ex) { Log("Tray icon: " + ex.Message); }
+            tray.Text = Awake != null && Awake.IsOn ? "Switchboard · Keep Awake " + Awake.Status.ToLowerInvariant() : "Switchboard";
+            if (tray.Text.Length > 63) tray.Text = tray.Text.Substring(0, 63);
+        }
+
+        internal void Notify(string title, string text)
+        {
+            try { tray?.ShowBalloonTip(5000, title, text, WF.ToolTipIcon.None); } catch { }
+        }
+
+        // ---------- resources / logging ----------
+
+        internal static Stream Resource(string logicalName) =>
+            Assembly.GetExecutingAssembly().GetManifestResourceStream(logicalName);
+
+        static ImageSource appIcon;
+        internal static ImageSource AppIcon
+        {
+            get
+            {
+                if (appIcon != null) return appIcon;
+                try
+                {
+                    using var s = Resource("app.png");
+                    if (s != null)
+                    {
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.StreamSource = s;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        appIcon = bmp;
+                    }
+                }
+                catch { }
+                return appIcon;
+            }
+        }
+
+        static readonly object logLock = new object();
+        internal static void Log(string text)
+        {
+            try
+            {
+                lock (logLock)
+                {
+                    string path = Path.Combine(SettingsStore.Folder, "log.txt");
+                    if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024) File.Delete(path);
+                    File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text + Environment.NewLine);
+                }
+            }
+            catch { }
+        }
+    }
+}
