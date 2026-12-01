@@ -21,6 +21,9 @@ namespace Switchboard
         public string Name { get; set; } = "";
         /// <summary>DDC/CI input code (VCP 0x60) the other PC is plugged into. 0 = not set.</summary>
         public int OtherInput { get; set; }
+        /// <summary>The monitor stops listening to this PC once it switches away, so only its
+        /// own buttons (or the other PC) can switch it back. Found by Test.</summary>
+        public bool OneWay { get; set; }
     }
 
     public sealed class AppSettings

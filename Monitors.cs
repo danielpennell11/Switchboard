@@ -206,6 +206,21 @@ namespace Switchboard
             return ok;
         }
 
+        /// <summary>True while Windows still lists the display (e.g. \.\DISPLAY1) as connected.</summary>
+        public static bool IsConnected(string device)
+        {
+            bool found = false;
+            Native.MonitorEnumProc proc = (h, dc, r, d) =>
+            {
+                var mi = new Native.MONITORINFOEX { cbSize = Marshal.SizeOf<Native.MONITORINFOEX>() };
+                if (Native.GetMonitorInfo(h, ref mi) && string.Equals(mi.szDevice, device, StringComparison.OrdinalIgnoreCase)) found = true;
+                return true;
+            };
+            Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero);
+            GC.KeepAlive(proc);
+            return found;
+        }
+
         /// <summary>The input this PC is on: what the monitor reports if it's believable, else how it's cabled.</summary>
         public static int ThisPcInput(MonitorInfo m, int reported, List<int> supported)
         {

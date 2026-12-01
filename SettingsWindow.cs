@@ -392,6 +392,7 @@ namespace Switchboard
                     : thisPc == r.Current ? "This PC is on " + Monitors.InputName(thisPc)
                     : "This PC is on " + Monitors.InputName(thisPc) + " (from the cable; the monitor doesn't say)";
                 if (r.Mon.IsLg && NvDdc.Available) sub += ". Uses LG's input command too.";
+                if (cfg.OneWay) sub = sub.TrimEnd('.') + ". Once switched, this monitor stops listening to this PC. Switch it back with its input button, or from the other PC.";
 
                 var mon = r.Mon;
                 Button test = null;
@@ -407,8 +408,18 @@ namespace Switchboard
                         await Task.Delay(1000);
                     }
                     await Task.Run(() => Monitors.SetInput(mon, thisPc));
+
+                    // Some monitors drop their connection to this PC once they switch away, so
+                    // nothing sent from here can reach them. Check, and say so instead of failing silently.
+                    await Task.Delay(3000);
+                    bool back = Monitors.IsConnected(mon.Device);
+                    if (!back)
+                        app.Notify(mon.Name + " didn't come back",
+                            "It stops listening to this PC once it switches. Use its input button to come back, or switch it back from " + S.OtherPcName + ".");
+                    if (cfg.OneWay != !back) { cfg.OneWay = !back; Save(); }
                     test.Content = "Test";
                     test.IsEnabled = cfg.OtherInput > 0;
+                    if (host == monitorInputs) LoadMonitorInputs(); // refresh the row's note
                 }, primary: false);
                 test.IsEnabled = cfg.OtherInput > 0 && thisPc > 0;
                 test.ToolTip = "Switches this monitor to the other PC's input, then back after 8 seconds.";
