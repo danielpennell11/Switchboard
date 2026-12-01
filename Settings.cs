@@ -36,7 +36,8 @@ namespace Switchboard
         public bool UseGlass { get; set; } = true;
 
         // Hotkeys
-        public string HotkeyDisplaysOff { get; set; } = "Ctrl+Alt+End";
+        // Win+Alt+End: Ctrl+Alt+End is Ctrl+Alt+Del inside Remote Desktop, and Ctrl+Alt is AltGr on many keyboards.
+        public string HotkeyDisplaysOff { get; set; } = "Win+Alt+End";
         public string HotkeyPanel { get; set; } = "Ctrl+Alt+Space";
         public string HotkeyKeepAwake { get; set; } = "";
 
@@ -53,11 +54,9 @@ namespace Switchboard
         public List<MonitorConfig> Monitors { get; set; } = new List<MonitorConfig>();
 
         // Keep Awake
-        /// <summary>0 = indefinitely, -1 = until renders finish, otherwise minutes.</summary>
+        /// <summary>0 = indefinitely, otherwise minutes.</summary>
         public int KeepAwakeDefaultMinutes { get; set; } = 0;
         public bool KeepDisplaysOn { get; set; } = true;
-        public List<string> RenderProcesses { get; set; } = new List<string> { "husk", "hython", "hbatch", "mantra" };
-        public string RenderFinishedAction { get; set; } = "Nothing"; // Nothing, DisplaysOff, Sleep
 
         // Shortcuts
         public List<ShortcutItem> Shortcuts { get; set; } = new List<ShortcutItem>();
@@ -105,7 +104,8 @@ namespace Switchboard
                     {
                         s.Monitors ??= new List<MonitorConfig>();
                         s.Shortcuts ??= new List<ShortcutItem>();
-                        s.RenderProcesses ??= new List<string>();
+                        if (s.HotkeyDisplaysOff == "Ctrl+Alt+End") s.HotkeyDisplaysOff = "Win+Alt+End"; // old default
+                        if (s.KeepAwakeDefaultMinutes < 0) s.KeepAwakeDefaultMinutes = 0; // "until renders finish" was removed
                         return s;
                     }
                 }

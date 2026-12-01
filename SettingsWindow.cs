@@ -444,30 +444,13 @@ namespace Switchboard
         {
             var durations = KeepAwake.Durations.Select(d => (d.Label, d.Minutes)).ToList();
 
-            var procBox = new TextBox { Text = string.Join(", ", S.RenderProcesses), Width = 240 };
-            procBox.LostKeyboardFocus += (s, e) =>
-            {
-                S.RenderProcesses = procBox.Text.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(x => x.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                procBox.Text = string.Join(", ", S.RenderProcesses);
-                Save();
-            };
-
-            var finish = new[] { ("Do nothing", "Nothing"), ("Turn off displays", "DisplaysOff"), ("Sleep", "Sleep") };
-
             return Page("Keep Awake",
                 Group("Keep Awake",
                     Row("Clicking the cup keeps the PC awake", "The arrow next to it has the other choices.",
                         Ui.Popup(durations, S.KeepAwakeDefaultMinutes, v => { S.KeepAwakeDefaultMinutes = v; Save(); })),
                     Row("Keep displays on too",
                         "When off, only sleep is blocked and the displays still turn off on their usual timer.",
-                        Ui.Switch(S.KeepDisplaysOn, v => { S.KeepDisplaysOn = v; Save(); app.Awake.Reapply(); }))),
-
-                Group("Until Renders Finish",
-                    Row("Programs to watch", "Program names, separated by commas.", procBox),
-                    Row("When the last one closes", "Keep Awake ends a minute after the last watched program exits.",
-                        Ui.Popup(finish, S.RenderFinishedAction, v => { S.RenderFinishedAction = v; Save(); }))),
-                Note("husk is Karma's renderer (and runs Husk/USD Render ROPs), hython and hbatch run Houdini from the command line, mantra is Mantra. Add others, like a Deadline worker, if you use them. Turning off the displays during a render is fine: Keep Awake still stops the PC sleeping."));
+                        Ui.Switch(S.KeepDisplaysOn, v => { S.KeepDisplaysOn = v; Save(); app.Awake.Reapply(); }))));
         }
 
         // ---------- Shortcuts ----------
@@ -607,7 +590,7 @@ namespace Switchboard
             var ver = Ui.Text("Version " + typeof(App).Assembly.GetName().Version.ToString(3), 12, "Text.Secondary");
             ver.HorizontalAlignment = HorizontalAlignment.Center;
             hero.Children.Add(ver);
-            var blurb = Ui.Text("Turn off your displays, keep the PC awake through renders, set brightness and jump to your apps, all from the tray.", 12.5, "Text.Secondary");
+            var blurb = Ui.Text("Turn off your displays, keep the PC awake, set brightness and jump to your apps, all from the tray.", 12.5, "Text.Secondary");
             blurb.TextAlignment = TextAlignment.Center;
             blurb.MaxWidth = 380;
             blurb.HorizontalAlignment = HorizontalAlignment.Center;

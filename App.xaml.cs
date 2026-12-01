@@ -84,7 +84,6 @@ namespace Switchboard
             Msg.ThemeChanged += () => Theme.Refresh();
             Theme.Changed += UpdateTrayIcon;
             Awake.Changed += UpdateTrayIcon;
-            Awake.Ended += OnAwakeEnded;
 
             CreateTray();
             RegisterHotkeys(notifyOnFailure: true);
@@ -266,30 +265,6 @@ namespace Switchboard
         {
             if (Awake.IsOn) Awake.Stop();
             else Awake.Start(Settings.KeepAwakeDefaultMinutes);
-        }
-
-        void OnAwakeEnded(bool renders)
-        {
-            if (!renders) return;
-            string when = DateTime.Now.ToString("h:mm tt");
-            switch (Settings.RenderFinishedAction)
-            {
-                case "DisplaysOff":
-                    Notify("Render finished", "Keep Awake turned off at " + when + ". Turning off displays.");
-                    Power.TurnOff();
-                    break;
-                case "Sleep":
-                    Notify("Render finished", "Keep Awake turned off at " + when + ". Going to sleep.");
-                    Dispatcher.InvokeAsync(async () =>
-                    {
-                        await Task.Delay(5000);
-                        WF.Application.SetSuspendState(WF.PowerState.Suspend, false, false);
-                    });
-                    break;
-                default:
-                    Notify("Render finished", "Keep Awake turned off at " + when + ".");
-                    break;
-            }
         }
 
         internal void SwitchInputs()

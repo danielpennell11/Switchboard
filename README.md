@@ -30,8 +30,8 @@ Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a
 
 | Module | What it does |
 |---|---|
-| **Turn Off Displays** | Turns every display off, the same way your screen timeout does. Hotkey: **Ctrl + Alt + End**. |
-| **Keep Awake** | Click the cup to keep the PC awake. The arrow gives 30 min, 1/2/4/8 hours, or **Until renders finish**. |
+| **Turn Off Displays** | Turns every display off, the same way your screen timeout does. Hotkey: **Win + Alt + End**. |
+| **Keep Awake** | Click the cup to keep the PC awake. The arrow gives 30 minutes, or 1, 2, 4 or 8 hours. |
 | **Displays** | A brightness slider for each monitor, plus **Switch Displays to Second PC** once you've set it up. |
 | **Shortcuts** | Your apps, folders, project files and websites. Add them with the + button. Right-click a tile to rename or remove it. |
 
@@ -68,8 +68,6 @@ The installed copy is `%LocalAppData%\Switchboard\current\Switchboard.exe`.
 ## Keep Awake
 
 This uses the same Windows request that video players use, so nothing in your power plan is changed. It's released as soon as you turn it off or quit.
-
-**Until renders finish** watches `husk`, `hython`, `hbatch` and `mantra`. You can change the list in Settings › Keep Awake. It ends one minute after the last watched program closes. You can choose what happens then: do nothing, turn off the displays, or sleep.
 
 ## Brightness and input switching
 

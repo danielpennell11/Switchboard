@@ -40,10 +40,10 @@ namespace Switchboard
         public static string Format(ModifierKeys mods, Key key)
         {
             var parts = new List<string>();
+            if (mods.HasFlag(ModifierKeys.Windows)) parts.Add("Win");   // Windows' own order: Win + Ctrl + Alt + Shift
             if (mods.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
             if (mods.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
             if (mods.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
-            if (mods.HasFlag(ModifierKeys.Windows)) parts.Add("Win");
             parts.Add(KeyName(key));
             return string.Join("+", parts);
         }

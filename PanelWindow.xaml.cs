@@ -318,7 +318,6 @@ namespace Switchboard
             {
                 var opt = d;
                 bool current = awake.IsOn && awake.ActiveMinutes == opt.Minutes;
-                if (opt.Minutes == -1) menu.Items.Add(new Separator());
                 menu.Items.Add(Ui.Item(opt.Label, () => { awake.Start(opt.Minutes); UpdateAwake(); }, current));
             }
             menu.Items.Add(new Separator());
