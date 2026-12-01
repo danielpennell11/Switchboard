@@ -455,6 +455,7 @@ namespace Switchboard
                 first = false;
 
                 var cfg = S.MonitorFor(r.Mon.Key, r.Mon.Name);
+                Monitors.Learn(r.Mon, cfg, r.Current);
                 int thisPc = Monitors.ThisPcInput(r.Mon, r.Current, r.Supported);
                 var codes = new List<int>(r.Supported);
                 if (codes.Count == 0) codes.AddRange(Monitors.CommonInputs.Select(c => c.Code));
@@ -468,7 +469,7 @@ namespace Switchboard
                 string sub = thisPc == 0 ? "Couldn't tell which input this PC is on"
                     : thisPc == r.Current ? "This PC is on " + Monitors.InputName(thisPc)
                     : "This PC is on " + Monitors.InputName(thisPc) + " (from the cable; the monitor doesn't say)";
-                if (r.Mon.IsLg && NvDdc.Available) sub += ". Uses LG's input command too.";
+                if (Monitors.NeedsLgCommand(r.Mon, cfg) && NvDdc.Available) sub += ". Uses LG's input command too.";
                 if (cfg.OneWay) sub = sub.TrimEnd('.') + ". Once switched, this monitor stops listening to this PC. Switch it back with its input button, or from the other PC.";
 
                 // Per-PC rows, hidden while this display's switch is off.
@@ -498,13 +499,14 @@ namespace Switchboard
                 if (target <= 0 || thisPc <= 0) return;
                 test.IsEnabled = false;
                 test.Content = "Switching…";
-                await Task.Run(() => Monitors.SetInput(mon, target));
+                bool lg = Monitors.NeedsLgCommand(mon, cfg);
+                await Task.Run(() => Monitors.SetInput(mon, target, lg));
                 for (int left = 8; left > 0; left--)
                 {
                     test.Content = "Back in " + left + "…";
                     await Task.Delay(1000);
                 }
-                await Task.Run(() => Monitors.SetInput(mon, thisPc));
+                await Task.Run(() => Monitors.SetInput(mon, thisPc, lg));
 
                 // Some monitors drop their connection to this PC once they switch away, so
                 // nothing sent from here can reach them. Check, and say so instead of failing silently.

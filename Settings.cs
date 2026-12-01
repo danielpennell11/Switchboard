@@ -42,6 +42,12 @@ namespace Switchboard
         /// <summary>The monitor stops listening to this PC once it switches away, so only its
         /// own buttons (or the other PC) can switch it back. Found by Test.</summary>
         public bool OneWay { get; set; }
+        /// <summary>
+        /// Whether this (LG) monitor also gets LG's own input command. Null = not known yet.
+        /// Only monitors that don't report their input need it; on older LG models (24UD58) it
+        /// switches the picture without updating the monitor's menu, which then ignores the switch back.
+        /// </summary>
+        public bool? LgCommand { get; set; }
     }
 
     public sealed class AppSettings

@@ -273,7 +273,7 @@ namespace Switchboard
         {
             if (!Settings.InputSwitchEnabled || pc == null) return;
             var configs = Settings.Monitors.Where(m => m.Switch && m.InputFor(pc.Id) > 0)
-                .Select(m => (m.Key, Input: m.InputFor(pc.Id))).ToList();
+                .Select(m => (m.Key, Input: m.InputFor(pc.Id), Config: m)).ToList();
             if (configs.Count == 0)
             {
                 ShowSettings("Displays");
@@ -288,8 +288,11 @@ namespace Switchboard
                 foreach (var c in configs)
                 {
                     var m = mons.FirstOrDefault(x => string.Equals(x.Key, c.Key, StringComparison.OrdinalIgnoreCase));
-                    if (m != null && Monitors.SetInput(m, c.Input)) done++;
+                    if (m == null) continue;
+                    if (m.ReportedInput >= 0) Monitors.Learn(m, c.Config, m.ReportedInput);
+                    if (Monitors.SetInput(m, c.Input, Monitors.NeedsLgCommand(m, c.Config))) done++;
                 }
+                Dispatcher.BeginInvoke(new Action(SaveSettings)); // keeps what was learned about LG monitors
                 if (done == 0)
                     Dispatcher.BeginInvoke(new Action(() => Notify("Couldn't switch inputs", "The displays didn't respond. Check that DDC/CI is on in their menus.")));
             });

@@ -86,7 +86,7 @@ The panel and the tray menu get a **Switch Displays to …** button for each PC 
 
 Don't need it? Turn off **Switch displays to other PCs** at the top of that section. The buttons disappear from the panel and tray menu, and Switchboard stops reading your monitors' inputs.
 
-**LG monitors.** Many LG models (for example the 27UN500) ignore the standard input command and report their input wrongly. For LG monitors, Switchboard also sends LG's own input command, which needs an NVIDIA graphics card (it goes through the NVIDIA driver). When a monitor doesn't report its input, Switchboard works it out from how it's cabled (DisplayPort or HDMI).
+**LG monitors.** Many LG models (for example the 27UN500) ignore the standard input command and report their input wrongly. For LG monitors that don't report their input, Switchboard also sends LG's own input command, which needs an NVIDIA graphics card (it goes through the NVIDIA driver). LG monitors that do report their input (for example the older 24UD58) only get the standard command: on those, LG's command switches the picture without updating the monitor's menu, and the monitor then ignores the switch back. If that ever happens, choose a different input in the monitor's menu, then the right one. When a monitor doesn't report its input, Switchboard works it out from how it's cabled (DisplayPort or HDMI).
 
 **Monitors that don't come back.** Some monitors (for example the LG 24UD58) stop listening to this PC as soon as they switch away, so nothing this PC sends can switch them back. Test spots this, tells you, and notes it under that monitor. Switch those back with the monitor's input button, or with Switchboard on the other PC.
 

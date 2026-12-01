@@ -17,6 +17,8 @@ namespace Switchboard
         public string Device = "";
         /// <summary>How the monitor is cabled to this PC, as a standard input code (0x0F DisplayPort, 0x11 HDMI), or 0.</summary>
         public int CableInput;
+        /// <summary>The input the monitor reported when last read: 0 = it says 0 (LG 27UN500 does), -1 = no answer.</summary>
+        public int ReportedInput = -1;
         public IntPtr Handle;
         public bool Ddc;
         public int Brightness = -1;
@@ -121,6 +123,7 @@ namespace Switchboard
                             m.Ddc = true;
                             m.MaxBrightness = (int)max;
                             m.Brightness = (int)Math.Round(cur * 100.0 / max);
+                            m.ReportedInput = ReadVcp(m.Handle, 0x60, out uint input, out _) ? (int)(input & 0xFF) : -1;
                         }
                         result.Add(m);
                     }
@@ -187,10 +190,29 @@ namespace Switchboard
         }
 
         /// <summary>
-        /// Switches a monitor's input. Sends the standard DDC/CI command, and for LG monitors also
-        /// LG's own command through the NVIDIA driver (many LG models ignore the standard one).
+        /// Whether to also send LG's own input command. Only for LG monitors that don't report their
+        /// input properly (27UN500 says 0): those ignore the standard command. LG monitors that do report
+        /// it (24UD58) obey the standard command, and LG's command confuses them (see <see cref="MonitorConfig.LgCommand"/>).
         /// </summary>
-        public static bool SetInput(MonitorInfo m, int code)
+        public static bool NeedsLgCommand(MonitorInfo m, MonitorConfig cfg)
+        {
+            if (!m.IsLg) return false;
+            if (cfg?.LgCommand is bool known) return known;
+            return m.ReportedInput == 0; // says 0: the standard command won't work. No answer (-1): don't guess.
+        }
+
+        /// <summary>Records what a reading showed about the monitor, so the choice sticks even when it can't be read later.</summary>
+        public static void Learn(MonitorInfo m, MonitorConfig cfg, int reported)
+        {
+            if (!m.IsLg || cfg == null || reported < 0) return;
+            cfg.LgCommand = reported == 0;
+        }
+
+        /// <summary>
+        /// Switches a monitor's input with the standard DDC/CI command, plus LG's own command through
+        /// the NVIDIA driver when <paramref name="lgCommand"/> is set (see <see cref="NeedsLgCommand"/>).
+        /// </summary>
+        public static bool SetInput(MonitorInfo m, int code, bool lgCommand)
         {
             bool ok;
             lock (Io)
@@ -198,7 +220,7 @@ namespace Switchboard
                 if (m.Disposed) return false;
                 ok = Native.SetVCPFeature(m.Handle, 0x60, (uint)code);
             }
-            if (m.IsLg)
+            if (lgCommand)
             {
                 System.Threading.Thread.Sleep(60); // DDC/CI wants a short gap between commands
                 ok |= NvDdc.SetLgInput(m.Device, code);
