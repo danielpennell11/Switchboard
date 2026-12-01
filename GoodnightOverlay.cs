@@ -252,7 +252,7 @@ namespace Switchboard
             }
         }
 
-        /// <summary>Small transparent window holding the moon and the message, centred on the main display.</summary>
+        /// <summary>Small transparent window holding the sleeping Shiba and the message, centred on the main display.</summary>
         sealed class TextWindow : Window
         {
             readonly System.Drawing.Rectangle screen;
@@ -285,12 +285,9 @@ namespace Switchboard
                     RenderTransform = scale,
                 };
 
-                var moon = Ui.Icon("I.Moon", 54, filled: true);
-                moon.SetValue(TextElement.ForegroundProperty, Brushes.White);
-                moon.HorizontalAlignment = HorizontalAlignment.Center;
-                moon.Margin = new Thickness(0, 10, 0, 0);
-                moon.Effect = new DropShadowEffect { Color = Color.FromRgb(0xA8, 0xC8, 0xFF), BlurRadius = 30, ShadowDepth = 0, Opacity = 0.7 };
-                content.Children.Add(moon);
+                var shiba = SleepingShiba.Create(300);
+                shiba.HorizontalAlignment = HorizontalAlignment.Center;
+                content.Children.Add(shiba);
 
                 title = new TextBlock
                 {

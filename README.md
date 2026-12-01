@@ -37,7 +37,7 @@ Right-click the tray icon for a quick menu.
 
 ## Goodnight screen
 
-When you turn off the displays, every screen dims, a moon and **Goodnight** (or **Goodnight, *your name***) fade in on your main display, and after about two seconds everything fades to black just before the monitors switch off. Press any key or click while it's showing to cancel. Moving the mouse doesn't cancel it.
+When you turn off the displays, every screen dims, a sleeping Shiba and **Goodnight** (or **Goodnight, *your name***) fade in on your main display, and after about two seconds everything fades to black just before the monitors switch off. Press any key or click while it's showing to cancel. Moving the mouse doesn't cancel it.
 
 To turn it off, change the name or play a preview, go to Settings › Displays. Leave the name blank and it just says "Goodnight". While the goodnight screen is on, it replaces the delay setting.
 
