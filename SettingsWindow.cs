@@ -221,7 +221,7 @@ namespace Switchboard
                     Row("Turn off displays", null, HotkeyBox(() => S.HotkeyDisplaysOff, v => S.HotkeyDisplaysOff = v)),
                     Row("Open Switchboard", null, HotkeyBox(() => S.HotkeyPanel, v => S.HotkeyPanel = v)),
                     Row("Turn Keep Awake on or off", null, HotkeyBox(() => S.HotkeyKeepAwake, v => S.HotkeyKeepAwake = v))),
-                Note("Click a box, then press the keys. Backspace clears it. These work in every app, including Houdini and Resolve."),
+                Note("Click a box, then press the keys. Backspace clears it. These work in every app."),
 
                 Group("From Other Apps",
                     Row("Turn off displays from a Stream Deck or script",

@@ -6,7 +6,9 @@ A tray launcher for Windows, styled like macOS Control Center.
 
 Download **Switchboard-win-Setup.exe** from the latest release on the repo's GitHub **Releases** page and run it.
 It installs to `%LocalAppData%\Switchboard`, adds a Start menu shortcut and an uninstaller (Settings › Apps), and starts Switchboard.
-No .NET install is needed. A four-square icon appears in the tray. Click it, or press **Ctrl + Alt + Space**.
+No .NET install is needed, and it installs just for you, without admin rights.
+
+Switchboard isn't code-signed yet, so Windows may show **"Windows protected your PC"** the first time you run Setup. Click **More info**, then **Run anyway**. Updates after that install without the warning. A four-square icon appears in the tray. Click it, or press **Ctrl + Alt + Space**.
 
 Your settings live in `%AppData%\Switchboard\` (`settings.json` and `log.txt`) and carry over. If you used the old `dist\Switchboard.exe`, quit it first; **Launch at login** is pointed at the installed copy the next time it starts.
 
@@ -31,7 +33,7 @@ Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a
 | **Turn Off Displays** | Turns every display off, the same way your screen timeout does. Hotkey: **Ctrl + Alt + End**. |
 | **Keep Awake** | Click the cup to keep the PC awake. The arrow gives 30 min, 1/2/4/8 hours, or **Until renders finish**. |
 | **Displays** | A brightness slider for each monitor, plus **Switch Displays to Second PC** once you've set it up. |
-| **Shortcuts** | Your apps, folders, project files and websites. Houdini and Resolve are added on first run if found. Right-click a tile to rename or remove it. |
+| **Shortcuts** | Your apps, folders, project files and websites. Add them with the + button. Right-click a tile to rename or remove it. |
 
 Right-click the tray icon for a quick menu.
 

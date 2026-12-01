@@ -86,8 +86,6 @@ namespace Switchboard
             Awake.Changed += UpdateTrayIcon;
             Awake.Ended += OnAwakeEnded;
 
-            if (Settings.FirstRun) SeedShortcuts();
-
             CreateTray();
             RegisterHotkeys(notifyOnFailure: true);
             ApplyLaunchAtLogin();
@@ -381,35 +379,6 @@ namespace Switchboard
             catch { }
         }
 
-        void SeedShortcuts()
-        {
-            try
-            {
-                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                string sesi = Path.Combine(pf, "Side Effects Software");
-                if (Directory.Exists(sesi))
-                {
-                    var best = Directory.GetDirectories(sesi, "Houdini *")
-                        .Select(d => (dir: d, ver: ParseVersion(Path.GetFileName(d).Substring(8))))
-                        .Where(x => x.ver != null)
-                        .OrderByDescending(x => x.ver)
-                        .FirstOrDefault();
-                    if (best.dir != null)
-                    {
-                        foreach (var exe in new[] { "houdinifx.exe", "houdini.exe", "houdinicore.exe" })
-                        {
-                            string p = Path.Combine(best.dir, "bin", exe);
-                            if (File.Exists(p)) { Settings.Shortcuts.Add(new ShortcutItem { Name = "Houdini", Target = p }); break; }
-                        }
-                    }
-                }
-                string resolve = Path.Combine(pf, @"Blackmagic Design\DaVinci Resolve\Resolve.exe");
-                if (File.Exists(resolve)) Settings.Shortcuts.Add(new ShortcutItem { Name = "Resolve", Target = resolve });
-            }
-            catch (Exception ex) { Log("Seeding shortcuts: " + ex.Message); }
-        }
-
-        static Version ParseVersion(string s) => Version.TryParse(s.Trim(), out var v) ? v : null;
 
         // ---------- settings window ----------
 
