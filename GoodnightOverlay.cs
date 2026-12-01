@@ -48,7 +48,10 @@ namespace Switchboard
             try
             {
                 Ensure();
-                foreach (var d in dims) { d.SetDim(0); d.Show(); }
+                // Only create the full-screen black windows; don't show them. Even fully transparent,
+                // a window covering a whole display can make some GPUs/monitors switch modes,
+                // which shows up as a brief black flash.
+                foreach (var d in dims) d.SetDim(0);
                 text.SetMessage("Goodnight", false);
                 text.SetProgress(0, 0.96);
                 text.Show();
@@ -285,9 +288,9 @@ namespace Switchboard
                     RenderTransform = scale,
                 };
 
-                var shiba = SleepingShiba.Create(300);
-                shiba.HorizontalAlignment = HorizontalAlignment.Center;
+                var shiba = new SleepingShiba(300) { HorizontalAlignment = HorizontalAlignment.Center };
                 content.Children.Add(shiba);
+                IsVisibleChanged += (s, e) => { if (IsVisible) shiba.StartZs(); else shiba.StopZs(); };
 
                 title = new TextBlock
                 {

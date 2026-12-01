@@ -21,6 +21,7 @@ namespace Switchboard
         DateTime hiddenAt = DateTime.MinValue;
         bool suppressHide;
         bool fromTop;
+        Native.POINT anchor; // a point on the screen the panel is docked to
         int loadToken;
         List<MonitorInfo> monitors = new List<MonitorInfo>();
 
@@ -38,6 +39,9 @@ namespace Switchboard
             app.ShortcutsChanged += BuildTiles;
             app.SettingsChanged += () => { if (IsVisible) RefreshStatic(); };
             app.Msg.DisplaysChanged += () => { if (IsVisible) LoadMonitors(); };
+            // The brightness sliders arrive after the panel opens (and DPI can change as it moves
+            // to another display), so keep it docked in the corner whenever its size changes.
+            SizeChanged += (s, e) => { if (IsVisible) PositionNearTray(keepScreen: true); };
 
             // Create the window now so the first open is instant.
             new WindowInteropHelper(this).EnsureHandle();
@@ -86,10 +90,11 @@ namespace Switchboard
             Hide();
         }
 
-        void PositionNearTray()
+        void PositionNearTray(bool keepScreen = false)
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            Native.GetCursorPos(out var pt);
+            if (!keepScreen && Native.GetCursorPos(out var cursor)) anchor = cursor;
+            var pt = anchor;
             var screen = WF.Screen.FromPoint(new System.Drawing.Point(pt.X, pt.Y));
             var wa = screen.WorkingArea;
             var b = screen.Bounds;
@@ -105,6 +110,10 @@ namespace Switchboard
             fromTop = false;
             if (wa.Top > b.Top) { y = wa.Top + m; fromTop = true; }      // taskbar at the top
             if (wa.Left > b.Left) x = wa.Left + m;                         // taskbar on the left
+
+            // Never hang off the screen or over the taskbar.
+            x = Math.Max(wa.Left, Math.Min(x, wa.Right - w));
+            y = Math.Max(wa.Top, Math.Min(y, wa.Bottom - h));
 
             Native.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         }

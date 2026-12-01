@@ -1,6 +1,9 @@
+using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 
@@ -9,15 +12,22 @@ namespace Switchboard
     /// <summary>
     /// A minimal, flat-colour sleeping Shiba Inu for the goodnight screen.
     /// Drawn on a 220 × 120 canvas with plain paths, then scaled to the width asked for.
+    /// Its z's drift up and away from its head while <see cref="StartZs"/> is running.
     /// </summary>
-    internal static class SleepingShiba
+    internal sealed class SleepingShiba : Viewbox
     {
+        const double ZCycleSeconds = 2.1;   // one z's trip from the head until it fades away
+        const int ZCount = 3;               // z's in the air at once, evenly staggered
+
+        readonly List<(TextBlock Z, ScaleTransform Scale, TranslateTransform Move)> zs = new();
+        readonly List<AnimationClock> clocks = new();
+
         static readonly Color Coat = Color.FromRgb(0xE3, 0x9B, 0x55);
         static readonly Color Shade = Color.FromRgb(0xCF, 0x84, 0x43);
         static readonly Color Cream = Color.FromRgb(0xF6, 0xE6, 0xD2);
         static readonly Color Ink = Color.FromRgb(0x3A, 0x2A, 0x1E);
 
-        public static FrameworkElement Create(double width)
+        public SleepingShiba(double width)
         {
             var c = new Canvas { Width = 220, Height = 120 };
 
@@ -43,10 +53,8 @@ namespace Switchboard
             Canvas.SetTop(nose, 79 - 2.9);
             c.Children.Add(nose);
 
-            var z = Brush(Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF));
-            Z(c, 84, 40, 12, z);
-            Z(c, 95, 28, 16, z);
-            Z(c, 111, 14, 10, z);
+            var zBrush = Brush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF));
+            for (int i = 0; i < ZCount; i++) AddZ(c, zBrush);
 
             // A small moon up by the tail, carried over from the old goodnight screen.
             var moon = new Path
@@ -61,13 +69,86 @@ namespace Switchboard
             Canvas.SetTop(moon, 2);
             c.Children.Add(moon);
 
-            return new Viewbox
+            Width = width;
+            Height = width * 120 / 220;
+            Child = c;
+            Effect = new DropShadowEffect { Color = Color.FromRgb(0xFF, 0xBE, 0x78), BlurRadius = 34, ShadowDepth = 0, Opacity = 0.45 };
+        }
+
+        /// <summary>Starts the z's floating. Already spread out, so there's movement from the first frame.</summary>
+        public void StartZs()
+        {
+            StopZs();
+            var cycle = TimeSpan.FromSeconds(ZCycleSeconds);
+            for (int i = 0; i < zs.Count; i++)
             {
-                Width = width,
-                Height = width * 120 / 220,
-                Child = c,
-                Effect = new DropShadowEffect { Color = Color.FromRgb(0xFF, 0xBE, 0x78), BlurRadius = 34, ShadowDepth = 0, Opacity = 0.45 },
+                var (z, scale, move) = zs[i];
+                var phase = TimeSpan.FromSeconds(ZCycleSeconds * i / zs.Count);
+                var ease = new SineEase { EasingMode = EasingMode.EaseOut };
+
+                // Up and to the right, away from his head, with a slight sideways sway.
+                Run(move, TranslateTransform.XProperty, Keys(cycle, (0, 0), (0.35, 12), (0.7, 22), (1, 36)), phase);
+                Run(move, TranslateTransform.YProperty, new DoubleAnimation(0, -42, cycle) { EasingFunction = ease }, phase);
+                Run(scale, ScaleTransform.ScaleXProperty, new DoubleAnimation(0.55, 1.35, cycle), phase);
+                Run(scale, ScaleTransform.ScaleYProperty, new DoubleAnimation(0.55, 1.35, cycle), phase);
+                Run(z, OpacityProperty, Keys(cycle, (0, 0), (0.18, 1), (0.6, 0.85), (1, 0)), phase);
+            }
+        }
+
+        /// <summary>Stops the z's so nothing animates while the goodnight screen is hidden.</summary>
+        public void StopZs()
+        {
+            foreach (var clock in clocks) clock.Controller?.Stop();
+            clocks.Clear();
+            foreach (var (z, scale, move) in zs)
+            {
+                z.ApplyAnimationClock(OpacityProperty, null);
+                scale.ApplyAnimationClock(ScaleTransform.ScaleXProperty, null);
+                scale.ApplyAnimationClock(ScaleTransform.ScaleYProperty, null);
+                move.ApplyAnimationClock(TranslateTransform.XProperty, null);
+                move.ApplyAnimationClock(TranslateTransform.YProperty, null);
+                z.Opacity = 0;
+            }
+        }
+
+        void Run(IAnimatable target, DependencyProperty property, AnimationTimeline anim, TimeSpan phase)
+        {
+            anim.RepeatBehavior = RepeatBehavior.Forever;
+            var clock = anim.CreateClock();
+            target.ApplyAnimationClock(property, clock);
+            clock.Controller.Seek(phase, TimeSeekOrigin.BeginTime);
+            clocks.Add(clock);
+        }
+
+        static DoubleAnimationUsingKeyFrames Keys(TimeSpan cycle, params (double At, double Value)[] keys)
+        {
+            var a = new DoubleAnimationUsingKeyFrames { Duration = cycle };
+            foreach (var (at, value) in keys)
+                a.KeyFrames.Add(new SplineDoubleKeyFrame(value, KeyTime.FromPercent(at), new KeySpline(0.4, 0, 0.6, 1)));
+            return a;
+        }
+
+        void AddZ(Canvas c, Brush brush)
+        {
+            const double size = 14;
+            var scale = new ScaleTransform(0.55, 0.55);
+            var move = new TranslateTransform();
+            var t = new TextBlock
+            {
+                Text = "z",
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = size,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = brush,
+                Opacity = 0,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new TransformGroup { Children = { scale, move } },
             };
+            // Starts just above and behind his head.
+            Canvas.SetLeft(t, 74);
+            Canvas.SetTop(t, 30);
+            c.Children.Add(t);
+            zs.Add((t, scale, move));
         }
 
         static SolidColorBrush Brush(Color c)
@@ -89,20 +170,5 @@ namespace Switchboard
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
             });
-
-        static void Z(Canvas c, double x, double baseline, double size, Brush brush)
-        {
-            var t = new TextBlock
-            {
-                Text = "z",
-                FontFamily = new FontFamily("Segoe UI"),
-                FontSize = size,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = brush,
-            };
-            Canvas.SetLeft(t, x);
-            Canvas.SetTop(t, baseline - size * 1.05); // SVG positions text by its baseline; WPF by its top
-            c.Children.Add(t);
-        }
     }
 }
