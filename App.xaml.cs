@@ -269,6 +269,7 @@ namespace Switchboard
 
         internal void SwitchInputs()
         {
+            if (!Settings.InputSwitchEnabled) return;
             var configs = Settings.Monitors.Where(m => m.OtherInput > 0).ToList();
             if (configs.Count == 0)
             {

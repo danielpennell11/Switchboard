@@ -292,6 +292,26 @@ namespace Switchboard
             monitorInputs = new StackPanel();
             monitorInputs.Children.Add(Row("Reading your displays…", "This takes a few seconds while each monitor answers.", null));
 
+            // On/off for the whole "switch to your other PC" feature; the rows below only show when it's on.
+            var switchDetails = new StackPanel { Visibility = S.InputSwitchEnabled ? Visibility.Visible : Visibility.Collapsed };
+            switchDetails.Children.Add(Ui.Separator(14));
+            switchDetails.Children.Add(Row("Other PC's name", "Shown on the switch button.", nameBox));
+            switchDetails.Children.Add(Ui.Separator(14));
+            switchDetails.Children.Add(monitorInputs);
+            var switchNote = Note("For each monitor, choose the input your other PC is plugged into, then press Test to check it switches (it comes back after 8 seconds). The panel then gets a button that switches them all at once. Install Switchboard on the other PC too, set up the other way round, and its button switches them back. Your KVM still handles the keyboard and mouse.");
+            switchNote.Visibility = switchDetails.Visibility;
+            var switchSection = new StackPanel();
+            switchSection.Children.Add(Row("Switch displays to another PC",
+                "Adds a button to the panel and tray menu that switches your monitors' inputs to another PC.",
+                Ui.Switch(S.InputSwitchEnabled, v =>
+                {
+                    S.InputSwitchEnabled = v;
+                    Save();
+                    switchDetails.Visibility = switchNote.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+                    if (v) LoadMonitorInputs();
+                })));
+            switchSection.Children.Add(switchDetails);
+
             var greetName = new TextBox { Text = S.GoodnightName, Width = 180 };
             var greetPreview = Ui.Text(GoodnightOverlay.Message(S.GoodnightName), 11.5, "Text.Secondary");
             greetName.TextChanged += (s, e) => greetPreview.Text = "Shows \u201C" + GoodnightOverlay.Message(greetName.Text) + "\u201D";
@@ -341,12 +361,10 @@ namespace Switchboard
                     Row("Show brightness sliders", "Uses DDC/CI. If a display is missing, turn DDC/CI on in its on-screen menu.",
                         Ui.Switch(S.ShowBrightness, v => { S.ShowBrightness = v; Save(); }))),
 
-                Group("Switching to Your Other PC",
-                    Row("Other PC's name", "Shown on the switch button.", nameBox),
-                    monitorInputs),
-                Note("For each monitor, choose the input your other PC is plugged into, then press Test to check it switches (it comes back after 8 seconds). The panel then gets a button that switches them all at once. Install Switchboard on the other PC too, set up the other way round, and its button switches them back. Your KVM still handles the keyboard and mouse."));
+                Group("Switching to Your Other PC", switchSection),
+                switchNote);
 
-            LoadMonitorInputs();
+            if (S.InputSwitchEnabled) LoadMonitorInputs();
             return page;
         }
 

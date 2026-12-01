@@ -50,6 +50,8 @@ namespace Switchboard
 
         // Monitors
         public bool ShowBrightness { get; set; } = true;
+        /// <summary>Off hides the "Switch Displays to …" button and stops reading monitor inputs.</summary>
+        public bool InputSwitchEnabled { get; set; } = true;
         public string OtherPcName { get; set; } = "Second PC";
         public List<MonitorConfig> Monitors { get; set; } = new List<MonitorConfig>();
 
@@ -74,7 +76,7 @@ namespace Switchboard
         }
 
         [JsonIgnore]
-        public bool HasInputSwitch => Monitors.Any(m => m.OtherInput > 0);
+        public bool HasInputSwitch => InputSwitchEnabled && Monitors.Any(m => m.OtherInput > 0);
     }
 
     internal static class SettingsStore

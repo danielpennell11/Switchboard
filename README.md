@@ -80,6 +80,8 @@ To switch your monitors to your second PC with one click:
 3. Install Switchboard on the second PC too, set up the other way round, so its button switches the monitors back.
 4. Your KVM still switches the keyboard and mouse.
 
+Don't need it? Turn off **Switch displays to another PC** at the top of that section. The button disappears from the panel and tray menu, and Switchboard stops reading your monitors' inputs.
+
 **LG monitors.** Many LG models (for example the 27UN500) ignore the standard input command and report their input wrongly. For LG monitors, Switchboard also sends LG's own input command, which needs an NVIDIA graphics card (it goes through the NVIDIA driver). When a monitor doesn't report its input, Switchboard works it out from how it's cabled (DisplayPort or HDMI).
 
 **Monitors that don't come back.** Some monitors (for example the LG 24UD58) stop listening to this PC as soon as they switch away, so nothing this PC sends can switch them back. Test spots this, tells you, and notes it under that monitor. Switch those back with the monitor's input button, or with Switchboard on the other PC.
