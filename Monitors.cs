@@ -13,6 +13,10 @@ namespace Switchboard
     {
         public string Key = "";
         public string Name = "";
+        /// <summary>Windows display name, e.g. \.\DISPLAY1.</summary>
+        public string Device = "";
+        /// <summary>How the monitor is cabled to this PC, as a standard input code (0x0F DisplayPort, 0x11 HDMI), or 0.</summary>
+        public int CableInput;
         public IntPtr Handle;
         public bool Ddc;
         public int Brightness = -1;
@@ -23,6 +27,9 @@ namespace Switchboard
         internal int Pending = -1;
         internal bool Writing;
         internal readonly object Gate = new object();
+
+        /// <summary>LG monitors (EDID maker "GSM") get LG's own input command as well.</summary>
+        public bool IsLg => Key.IndexOf("#GSM", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     /// <summary>Talks to monitors over DDC/CI (the same channel as their on-screen menu buttons).</summary>
@@ -56,7 +63,7 @@ namespace Switchboard
             return "Input 0x" + code.ToString("X2");
         }
 
-        sealed class TargetName { public string Friendly; public string Path; }
+        sealed class TargetName { public string Friendly; public string Path; public uint Technology; }
 
         public static List<MonitorInfo> Current
         {
@@ -92,7 +99,15 @@ namespace Switchboard
                     {
                         n++;
                         var t = targets != null && i < targets.Count ? targets[i] : null;
-                        var m = new MonitorInfo { Handle = arr[i].hPhysicalMonitor };
+                        var m = new MonitorInfo { Handle = arr[i].hPhysicalMonitor, Device = mi.szDevice ?? "" };
+                        if (t != null) m.CableInput = t.Technology switch
+                        {
+                            5 => 0x11,          // HDMI
+                            10 or 11 => 0x0F,   // DisplayPort
+                            4 => 0x03,          // DVI
+                            0 => 0x01,          // VGA
+                            _ => 0,
+                        };
 
                         string desc = arr[i].szPhysicalMonitorDescription;
                         if (t != null && !string.IsNullOrWhiteSpace(t.Friendly)) m.Name = t.Friendly.Trim();
@@ -171,13 +186,31 @@ namespace Switchboard
             }
         }
 
+        /// <summary>
+        /// Switches a monitor's input. Sends the standard DDC/CI command, and for LG monitors also
+        /// LG's own command through the NVIDIA driver (many LG models ignore the standard one).
+        /// </summary>
         public static bool SetInput(MonitorInfo m, int code)
         {
+            bool ok;
             lock (Io)
             {
                 if (m.Disposed) return false;
-                return Native.SetVCPFeature(m.Handle, 0x60, (uint)code);
+                ok = Native.SetVCPFeature(m.Handle, 0x60, (uint)code);
             }
+            if (m.IsLg)
+            {
+                System.Threading.Thread.Sleep(60); // DDC/CI wants a short gap between commands
+                ok |= NvDdc.SetLgInput(m.Device, code);
+            }
+            return ok;
+        }
+
+        /// <summary>The input this PC is on: what the monitor reports if it's believable, else how it's cabled.</summary>
+        public static int ThisPcInput(MonitorInfo m, int reported, List<int> supported)
+        {
+            bool believable = reported > 0 && (supported.Count == 0 || supported.Contains(reported));
+            return believable ? reported : m.CableInput;
         }
 
         public static int GetInput(MonitorInfo m)
@@ -264,7 +297,7 @@ namespace Switchboard
 
                     string gdi = src.viewGdiDeviceName ?? "";
                     if (!map.TryGetValue(gdi, out var list)) map[gdi] = list = new List<TargetName>();
-                    list.Add(new TargetName { Friendly = tgt.monitorFriendlyDeviceName, Path = tgt.monitorDevicePath });
+                    list.Add(new TargetName { Friendly = tgt.monitorFriendlyDeviceName, Path = tgt.monitorDevicePath, Technology = p.targetInfo.outputTechnology });
                 }
             }
             catch (Exception ex)

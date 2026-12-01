@@ -344,7 +344,7 @@ namespace Switchboard
                 Group("Switching to Your Other PC",
                     Row("Other PC's name", "Shown on the switch button.", nameBox),
                     monitorInputs),
-                Note("For each monitor, choose the input your other PC is plugged into. The panel then gets a button that switches them all at once. Install Switchboard on the other PC too, set up the other way round, and its button switches them back. Your KVM still handles the keyboard and mouse."));
+                Note("For each monitor, choose the input your other PC is plugged into, then press Test to check it switches (it comes back after 8 seconds). The panel then gets a button that switches them all at once. Install Switchboard on the other PC too, set up the other way round, and its button switches them back. Your KVM still handles the keyboard and mouse."));
 
             LoadMonitorInputs();
             return page;
@@ -376,6 +376,7 @@ namespace Switchboard
                 first = false;
 
                 var cfg = S.MonitorFor(r.Mon.Key, r.Mon.Name);
+                int thisPc = Monitors.ThisPcInput(r.Mon, r.Current, r.Supported);
                 var codes = new List<int>(r.Supported);
                 if (codes.Count == 0) codes.AddRange(Monitors.CommonInputs.Select(c => c.Code));
                 if (cfg.OtherInput > 0 && !codes.Contains(cfg.OtherInput)) codes.Add(cfg.OtherInput);
@@ -383,12 +384,45 @@ namespace Switchboard
                 var options = new List<(string Label, int Value)> { ("Not set", 0) };
                 foreach (var code in codes)
                 {
-                    string label = Monitors.InputName(code) + (code == r.Current ? "  (this PC)" : "");
+                    string label = Monitors.InputName(code) + (code == thisPc ? "  (this PC)" : "");
                     options.Add((label, code));
                 }
 
-                string sub = r.Current > 0 ? "This PC is on " + Monitors.InputName(r.Current) : "Couldn't read the current input";
-                host.Children.Add(Row(r.Mon.Name, sub, Ui.Popup(options, cfg.OtherInput, v => { cfg.OtherInput = v; Save(); })));
+                string sub = thisPc == 0 ? "Couldn't tell which input this PC is on"
+                    : thisPc == r.Current ? "This PC is on " + Monitors.InputName(thisPc)
+                    : "This PC is on " + Monitors.InputName(thisPc) + " (from the cable; the monitor doesn't say)";
+                if (r.Mon.IsLg && NvDdc.Available) sub += ". Uses LG's input command too.";
+
+                var mon = r.Mon;
+                Button test = null;
+                test = Ui.Pill("Test", async () =>
+                {
+                    if (cfg.OtherInput <= 0 || thisPc <= 0) return;
+                    test.IsEnabled = false;
+                    test.Content = "Switching…";
+                    await Task.Run(() => Monitors.SetInput(mon, cfg.OtherInput));
+                    for (int left = 8; left > 0; left--)
+                    {
+                        test.Content = "Back in " + left + "…";
+                        await Task.Delay(1000);
+                    }
+                    await Task.Run(() => Monitors.SetInput(mon, thisPc));
+                    test.Content = "Test";
+                    test.IsEnabled = cfg.OtherInput > 0;
+                }, primary: false);
+                test.IsEnabled = cfg.OtherInput > 0 && thisPc > 0;
+                test.ToolTip = "Switches this monitor to the other PC's input, then back after 8 seconds.";
+                test.Margin = new Thickness(8, 0, 0, 0);
+
+                var controls = new StackPanel { Orientation = Orientation.Horizontal };
+                controls.Children.Add(Ui.Popup(options, cfg.OtherInput, v =>
+                {
+                    cfg.OtherInput = v;
+                    test.IsEnabled = v > 0 && thisPc > 0;
+                    Save();
+                }));
+                controls.Children.Add(test);
+                host.Children.Add(Row(r.Mon.Name, sub, controls));
             }
             Save(); // records monitor names
         }
