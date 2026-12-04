@@ -80,7 +80,7 @@ Switchboard's Shiba keeps an eye on how long you've been at the PC and gently su
 - At most one reminder every 30 minutes, shown in a small card above the tray that never takes focus. Reminders wait while the displays are off or an exclusive full-screen game or presentation is running.
 - The Shiba in the panel shows its mood (happy, restless, ready for a walk, sleepy), never a number.
 
-Change the times, turn any of them off, or preview them in Settings › Breaks & Bedtime. Only time you're actively using the keyboard or mouse counts. It's kept on this PC in `%AppData%\Switchboardctivity.json`; Switchboard doesn't record which apps you use, window titles or anything on screen.
+Change the times, turn any of them off, or preview them in Settings › Breaks & Bedtime. Only time you're actively using the keyboard or mouse counts. It's kept on this PC in `%AppData%\Switchboard\activity.json`; Switchboard doesn't record which apps you use, window titles or anything on screen.
 
 ## Brightness and input switching
 
