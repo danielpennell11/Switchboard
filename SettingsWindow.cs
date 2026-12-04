@@ -63,6 +63,7 @@ namespace Switchboard
             builders["Displays"] = DisplaysPage;
             builders["Keep Awake"] = KeepAwakePage;
             builders["Shortcuts"] = ShortcutsPage;
+            builders["Breaks & Bedtime"] = BreaksPage;
             builders["About"] = AboutPage;
 
             SourceInitialized += (s, e) => ApplyGlass();
@@ -104,6 +105,7 @@ namespace Switchboard
             AddNav(stack, "Displays", "I.Display", Color.FromRgb(0x40, 0x9C, 0xFF), Color.FromRgb(0x00, 0x6E, 0xE6));
             AddNav(stack, "Keep Awake", "I.Cup", Color.FromRgb(0xFF, 0xA9, 0x3A), Color.FromRgb(0xF0, 0x7A, 0x00));
             AddNav(stack, "Shortcuts", "I.Grid", Color.FromRgb(0xBF, 0x5A, 0xF2), Color.FromRgb(0x8E, 0x44, 0xD6));
+            AddNav(stack, "Breaks & Bedtime", "I.Paw", Color.FromRgb(0xF2, 0xA9, 0x5C), Color.FromRgb(0xD9, 0x7A, 0x2B));
             AddNav(stack, "About", "I.Info", Color.FromRgb(0x8E, 0x8E, 0x93), Color.FromRgb(0x63, 0x63, 0x66));
             return stack;
         }
@@ -575,6 +577,81 @@ namespace Switchboard
                     Row("Keep displays on too",
                         "When off, only sleep is blocked and the displays still turn off on their usual timer.",
                         Ui.Switch(S.KeepDisplaysOn, v => { S.KeepDisplaysOn = v; Save(); app.Awake.Reapply(); }))));
+        }
+
+        // ---------- Breaks & Bedtime ----------
+
+        static string ClockText(int minutes) => DateTime.Today.AddMinutes(minutes).ToString("h:mm tt");
+
+        FrameworkElement BreaksPage()
+        {
+            var walk = new[] { ("Off", 0), ("45 minutes", 45), ("1 hour", 60), ("1½ hours", 90), ("2 hours", 120) };
+            var grass = new[] { ("Off", 0), ("6 hours", 6), ("8 hours", 8), ("10 hours", 10), ("12 hours", 12) };
+            var bedtimes = new List<(string, int)>();
+            for (int m = 21 * 60; m <= 26 * 60; m += 30) bedtimes.Add((ClockText(m % (24 * 60)), m % (24 * 60)));   // 9 PM – 2 AM
+            var mornings = new List<(string, int)>();
+            for (int m = 4 * 60; m <= 10 * 60; m += 60) mornings.Add((ClockText(m), m));
+
+            var hero = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 4, 0, 4) };
+            var shiba = ShibaArt.CreateSized(app.Wellbeing.Mood.Pose, 120);
+            hero.Children.Add(shiba);
+            var blurb = Ui.Text("Your Shiba keeps an eye on how long you've been at the PC and gently suggests a walk, some fresh air, or bed. It never blocks anything, and there's no timer to watch.", 12.5, "Text.Secondary");
+            blurb.TextWrapping = TextWrapping.Wrap;
+            blurb.MaxWidth = 300;
+            blurb.VerticalAlignment = VerticalAlignment.Center;
+            blurb.Margin = new Thickness(16, 0, 0, 0);
+            hero.Children.Add(blurb);
+
+            var details = new StackPanel { IsEnabled = S.RemindersEnabled, Opacity = S.RemindersEnabled ? 1 : 0.5 };
+
+            var bedRows = new StackPanel { IsEnabled = S.BedtimeEnabled };
+            bedRows.Children.Add(Ui.Separator(14));
+            bedRows.Children.Add(Row("Bedtime", "From this time, the Shiba suggests winding down.",
+                Ui.Popup(bedtimes, S.BedtimeMinutes, v => { S.BedtimeMinutes = v; Save(); })));
+            bedRows.Children.Add(Ui.Separator(14));
+            bedRows.Children.Add(Row("Morning", "Bedtime reminders stop, and a new day starts counting.",
+                Ui.Popup(mornings, S.MorningMinutes, v => { S.MorningMinutes = v; Save(); })));
+
+            details.Children.Add(Group("Breaks",
+                Row("Walk reminder", "After this long at the PC without a break. Stepping away for 5 minutes counts as a break.",
+                    Ui.Popup(walk, S.WalkAfterMinutes, v => { S.WalkAfterMinutes = v; Save(); })),
+                Row("Touch-grass reminder", "Once your time at the PC today adds up to this, work included.",
+                    Ui.Popup(grass, S.GrassAfterHours, v => { S.GrassAfterHours = v; Save(); }))));
+
+            var bedSection = new StackPanel();
+            bedSection.Children.Add(Row("Bedtime reminder", "Suggests bed when you're still at the PC late. Its Goodnight button turns off the displays.",
+                Ui.Switch(S.BedtimeEnabled, v => { S.BedtimeEnabled = v; bedRows.IsEnabled = v; Save(); })));
+            bedSection.Children.Add(bedRows);
+            details.Children.Add(Group("Bedtime", bedSection));
+
+            var previews = new StackPanel { Orientation = Orientation.Horizontal };
+            void PreviewButton(string label, Reminder r, double left)
+            {
+                var b = Ui.Pill(label, () => app.Wellbeing.Show(r, preview: true), primary: false);
+                b.Margin = new Thickness(left, 0, 0, 0);
+                previews.Children.Add(b);
+            }
+            PreviewButton("Walk", Reminder.Walk, 0);
+            PreviewButton("Fresh air", Reminder.Grass, 6);
+            PreviewButton("Bedtime", Reminder.Bedtime, 6);
+            details.Children.Add(Group("See How They Look",
+                Row("Preview", "Shows a reminder now. Previews don't count.", previews)));
+
+            return Page("Breaks & Bedtime",
+                hero,
+                Group(null,
+                    Row("Gentle reminders", "At most one every 30 minutes, and never over a full-screen game or presentation.",
+                        Ui.Switch(S.RemindersEnabled, v =>
+                        {
+                            S.RemindersEnabled = v;
+                            details.IsEnabled = v;
+                            details.Opacity = v ? 1 : 0.5;
+                            Save();
+                        })),
+                    Row("Show the Shiba in the panel", "Its mood follows your day. Click it to come here.",
+                        Ui.Switch(S.ShowShibaInPanel, v => { S.ShowShibaInPanel = v; Save(); }))),
+                details,
+                Note("Only time you're actively using the keyboard or mouse counts, and it's kept on this PC in activity.json. Switchboard doesn't record which apps you use, window titles or anything on screen."));
         }
 
         // ---------- Shortcuts ----------

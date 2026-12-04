@@ -27,6 +27,7 @@ namespace Switchboard
         internal DisplayPower Power { get; private set; }
         internal KeepAwake Awake { get; private set; }
         internal Updater Updates { get; private set; }
+        internal Wellbeing Wellbeing { get; private set; }
 
         internal event Action ShortcutsChanged;
         internal event Action SettingsChanged;
@@ -95,6 +96,7 @@ namespace Switchboard
             ThreadPool.RegisterWaitForSingleObject(showEvent, (s, t) => Dispatcher.BeginInvoke(new Action(ShowPanel)), null, -1, false);
             ThreadPool.RegisterWaitForSingleObject(offEvent, (s, t) => Dispatcher.BeginInvoke(new Action(() => Power.TurnOff())), null, -1, false);
 
+            Wellbeing = new Wellbeing(this);
             panel = new PanelWindow(this);
 
             // Install downloaded updates only when nothing would be interrupted.
@@ -142,6 +144,7 @@ namespace Switchboard
 
         void Cleanup()
         {
+            try { Wellbeing?.Stop(); } catch { }
             try
             {
                 if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }

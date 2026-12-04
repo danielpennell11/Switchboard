@@ -34,6 +34,7 @@ Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a
 | **Keep Awake** | Click the cup to keep the PC awake. The arrow gives 30 minutes, or 1, 2, 4 or 8 hours. |
 | **Displays** | A brightness slider for each monitor, plus a **Switch Displays to …** button for each other PC once you've set them up. |
 | **Shortcuts** | Your apps, folders, project files and websites. Add them with the + button. Right-click a tile to rename or remove it. |
+| **Shiba** | Your Shiba's mood, plus gentle walk and bedtime reminders. See *Breaks & Bedtime* below. |
 
 Right-click the tray icon for a quick menu.
 
@@ -68,6 +69,18 @@ The installed copy is `%LocalAppData%\Switchboard\current\Switchboard.exe`.
 ## Keep Awake
 
 This uses the same Windows request that video players use, so nothing in your power plan is changed. It's released as soon as you turn it off or quit.
+
+## Breaks & Bedtime
+
+Switchboard's Shiba keeps an eye on how long you've been at the PC and gently suggests a break. There's no timer to watch, and nothing is ever blocked.
+
+- **Walk reminder:** after an hour at the PC without a break (stepping away for 5 minutes counts as one).
+- **Touch-grass reminder:** once your time at the PC today adds up to 8 hours.
+- **Bedtime reminder:** from 11:30 PM until 5 AM, if you're still at the PC. Its **Goodnight** button plays the goodnight screen and turns off the displays.
+- At most one reminder every 30 minutes, shown in a small card above the tray that never takes focus. Reminders wait while the displays are off or an exclusive full-screen game or presentation is running.
+- The Shiba in the panel shows its mood (happy, restless, ready for a walk, sleepy), never a number.
+
+Change the times, turn any of them off, or preview them in Settings › Breaks & Bedtime. Only time you're actively using the keyboard or mouse counts. It's kept on this PC in `%AppData%\Switchboardctivity.json`; Switchboard doesn't record which apps you use, window titles or anything on screen.
 
 ## Brightness and input switching
 

@@ -1,0 +1,234 @@
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Windows.Threading;
+
+namespace Switchboard
+{
+    internal enum Reminder { None, Walk, Grass, Bedtime }
+
+    /// <summary>What the reminders need to remember. Saved to activity.json so a restart doesn't reset the day.</summary>
+    public sealed class ActivityState
+    {
+        /// <summary>The day being counted. A day starts at the morning time, so late nights count toward the day before.</summary>
+        public DateTime Day { get; set; }
+        /// <summary>Active seconds at the PC so far today.</summary>
+        public double TodaySeconds { get; set; }
+        /// <summary>Active seconds since the last break (5+ minutes away).</summary>
+        public double StretchSeconds { get; set; }
+        public DateTime LastTick { get; set; }
+        public DateTime? LastReminderAt { get; set; }
+        /// <summary>The stretch length when the last walk reminder showed; -1 = none this stretch.</summary>
+        public double WalkShownAtStretch { get; set; } = -1;
+        public DateTime? GrassShownAt { get; set; }
+        public DateTime? BedtimeShownAt { get; set; }
+    }
+
+    /// <summary>
+    /// The rules behind the gentle reminders, kept free of clocks and windows so they can be tested.
+    /// Only active time counts (keyboard or mouse used within the last 2 minutes); 5 minutes away is a break.
+    /// No app names, window titles or screenshots are ever recorded.
+    /// </summary>
+    internal static class WellbeingRules
+    {
+        public static readonly TimeSpan ActiveIdle = TimeSpan.FromMinutes(2);   // idle less than this = at the PC
+        public static readonly TimeSpan BreakIdle = TimeSpan.FromMinutes(5);    // idle this long = a break
+        public static readonly TimeSpan MinGap = TimeSpan.FromMinutes(30);      // never two reminders closer than this
+        public static readonly TimeSpan WalkRepeat = TimeSpan.FromMinutes(30);  // more walk nudges while the stretch goes on
+        public static readonly TimeSpan GrassRepeat = TimeSpan.FromMinutes(60);
+        public static readonly TimeSpan BedtimeRepeat = TimeSpan.FromMinutes(30);
+        static readonly TimeSpan MaxTick = TimeSpan.FromSeconds(60);            // sleep/hibernate gaps don't count
+
+        /// <summary>The counting day for <paramref name="now"/>: it rolls over at the morning time, not midnight.</summary>
+        public static DateTime DayOf(DateTime now, int morningMinutes) => now.AddMinutes(-morningMinutes).Date;
+
+        public static bool InBedtime(DateTime now, AppSettings s)
+        {
+            if (!s.BedtimeEnabled) return false;
+            int t = now.Hour * 60 + now.Minute, bed = s.BedtimeMinutes, morning = s.MorningMinutes;
+            return bed > morning ? (t >= bed || t < morning) : (t >= bed && t < morning);
+        }
+
+        /// <summary>Adds the time since the last tick, if the person was at the PC.</summary>
+        public static void Tick(ActivityState st, AppSettings s, DateTime now, TimeSpan idle)
+        {
+            var day = DayOf(now, s.MorningMinutes);
+            if (st.Day != day)
+            {
+                st.Day = day;
+                st.TodaySeconds = 0;
+                st.StretchSeconds = 0;
+                st.WalkShownAtStretch = -1;
+                st.GrassShownAt = null;
+                st.BedtimeShownAt = null;
+            }
+
+            var dt = st.LastTick == default ? TimeSpan.Zero : now - st.LastTick;
+            if (dt < TimeSpan.Zero) dt = TimeSpan.Zero;
+            bool gap = dt >= BreakIdle;                 // PC was asleep, off, or Switchboard wasn't running
+            if (dt > MaxTick) dt = MaxTick;
+            st.LastTick = now;
+
+            if (idle >= BreakIdle || gap)
+            {
+                st.StretchSeconds = 0;          // stepped away: the stretch starts over
+                st.WalkShownAtStretch = -1;
+            }
+            else if (idle < ActiveIdle)
+            {
+                st.TodaySeconds += dt.TotalSeconds;
+                st.StretchSeconds += dt.TotalSeconds;
+            }
+        }
+
+        /// <summary>The reminder that's due now, if any. Bedtime first, then touch grass, then a walk.</summary>
+        public static Reminder Due(ActivityState st, AppSettings s, DateTime now, TimeSpan idle)
+        {
+            if (!s.RemindersEnabled || idle >= ActiveIdle) return Reminder.None;   // only nudge someone who's there
+            if (st.LastReminderAt is DateTime last && now - last < MinGap) return Reminder.None;
+
+            if (InBedtime(now, s) && (st.BedtimeShownAt is not DateTime bed || now - bed >= BedtimeRepeat))
+                return Reminder.Bedtime;
+            if (s.GrassAfterHours > 0 && st.TodaySeconds >= s.GrassAfterHours * 3600.0
+                && (st.GrassShownAt is not DateTime grass || now - grass >= GrassRepeat))
+                return Reminder.Grass;
+            if (s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0
+                && (st.WalkShownAtStretch < 0 || st.StretchSeconds - st.WalkShownAtStretch >= WalkRepeat.TotalSeconds))
+                return Reminder.Walk;
+            return Reminder.None;
+        }
+
+        public static void Shown(ActivityState st, Reminder r, DateTime now)
+        {
+            st.LastReminderAt = now;
+            switch (r)
+            {
+                case Reminder.Walk: st.WalkShownAtStretch = st.StretchSeconds; break;
+                case Reminder.Grass: st.GrassShownAt = now; break;
+                case Reminder.Bedtime: st.BedtimeShownAt = now; break;
+            }
+        }
+
+        /// <summary>The Shiba's mood for the panel: a pose and a short line, never a number.</summary>
+        public static (ShibaPose Pose, string Line) Mood(ActivityState st, AppSettings s, DateTime now)
+        {
+            if (InBedtime(now, s)) return (ShibaPose.Sleepy, "It's getting late. Bed soon?");
+            if (s.GrassAfterHours > 0 && st.TodaySeconds >= s.GrassAfterHours * 3600.0)
+                return (ShibaPose.Standing, "Some fresh air would be nice.");
+            if (s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0)
+                return (ShibaPose.Standing, "Up for a little walk?");
+            if (s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0 * 0.75)
+                return (ShibaPose.Awake, "Getting a bit restless.");
+            return (ShibaPose.Awake, "Happy to see you.");
+        }
+    }
+
+    /// <summary>Runs the reminders: samples activity every 15 seconds, shows a reminder card when one is due.</summary>
+    internal sealed class Wellbeing
+    {
+        readonly App app;
+        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        readonly ActivityState state;
+        DateTime lastSaved = DateTime.Now;
+        ShibaPose lastPose;
+        string lastLine;
+        ReminderCard card;
+
+        /// <summary>Raised when the Shiba's mood changes (for the panel).</summary>
+        public event Action MoodChanged;
+
+        static string FilePath => Path.Combine(SettingsStore.Folder, "activity.json");
+
+        public Wellbeing(App app)
+        {
+            this.app = app;
+            state = Load();
+            timer.Tick += (s, e) => Tick();
+            timer.Start();
+            (lastPose, lastLine) = Mood;
+        }
+
+        public (ShibaPose Pose, string Line) Mood => WellbeingRules.Mood(state, app.Settings, DateTime.Now);
+
+        void Tick()
+        {
+            try
+            {
+                var now = DateTime.Now;
+                var idle = Native.IdleTime();
+                WellbeingRules.Tick(state, app.Settings, now, idle);
+
+                var due = WellbeingRules.Due(state, app.Settings, now, idle);
+                if (due != Reminder.None && CanShowNow())
+                {
+                    WellbeingRules.Shown(state, due, now);
+                    Show(due, preview: false);
+                }
+
+                var mood = Mood;
+                if (mood.Pose != lastPose || mood.Line != lastLine)
+                {
+                    (lastPose, lastLine) = mood;
+                    MoodChanged?.Invoke();
+                }
+
+                if (now - lastSaved > TimeSpan.FromMinutes(5)) Save();
+            }
+            catch (Exception ex) { App.Log("Reminders: " + ex.Message); }
+        }
+
+        /// <summary>Never over the goodnight screen, with the displays off, or over an exclusive full-screen game or presentation.</summary>
+        bool CanShowNow() =>
+            app.Power.DisplaysOn && !GoodnightOverlay.IsShowing && !Native.FullScreenBusy()
+            && (card == null || !card.IsVisible);
+
+        /// <summary>Shows a reminder card. Previews (from Settings) don't count as a real reminder.</summary>
+        public void Show(Reminder r, bool preview)
+        {
+            card?.Close();
+            card = r switch
+            {
+                Reminder.Walk => new ReminderCard(ShibaPose.Standing, "Time for a little walk?",
+                    "You've been at the PC a good while. A few minutes away does you both good.",
+                    ("Going now", null), ("Later", null)),
+                Reminder.Grass => new ReminderCard(ShibaPose.Standing, "Go touch some grass?",
+                    "It's been a long day at the PC. Some fresh air would be nice.",
+                    ("Good idea", null), ("Later", null)),
+                _ => new ReminderCard(ShibaPose.Sleepy, "It's getting late",
+                    "Time to wind down? Goodnight turns off the displays.",
+                    ("Goodnight", () => app.Power.TurnOff()), ("Not yet", null)),
+            };
+            card.Preview = preview;
+            card.ShowCard();
+        }
+
+        public void Save()
+        {
+            lastSaved = DateTime.Now;
+            try
+            {
+                Directory.CreateDirectory(SettingsStore.Folder);
+                File.WriteAllText(FilePath, JsonSerializer.Serialize(state));
+            }
+            catch (Exception ex) { App.Log("Saving activity: " + ex.Message); }
+        }
+
+        static ActivityState Load()
+        {
+            try
+            {
+                if (File.Exists(FilePath))
+                    return JsonSerializer.Deserialize<ActivityState>(File.ReadAllText(FilePath)) ?? new ActivityState();
+            }
+            catch (Exception ex) { App.Log("Activity could not be read, starting fresh: " + ex.Message); }
+            return new ActivityState();
+        }
+
+        public void Stop()
+        {
+            timer.Stop();
+            Save();
+            card?.Close();
+        }
+    }
+}

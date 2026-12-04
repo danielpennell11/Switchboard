@@ -45,6 +45,31 @@ namespace Switchboard
         public struct POINT { public int X, Y; }
 
         [StructLayout(LayoutKind.Sequential)]
+        struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+
+        [DllImport("user32.dll")]
+        static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+
+        /// <summary>How long since the last keyboard or mouse input anywhere on this PC.</summary>
+        public static TimeSpan IdleTime()
+        {
+            var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+            if (!GetLastInputInfo(ref info)) return TimeSpan.Zero;
+            uint ms = unchecked((uint)Environment.TickCount - info.dwTime); // both wrap every ~49 days
+            return TimeSpan.FromMilliseconds(ms);
+        }
+
+        [DllImport("shell32.dll")]
+        static extern int SHQueryUserNotificationState(out int state);
+
+        /// <summary>True while an exclusive full-screen game/video or presentation mode is running.</summary>
+        public static bool FullScreenBusy()
+        {
+            if (SHQueryUserNotificationState(out int state) != 0) return false;
+            return state == 3 /* QUNS_RUNNING_D3D_FULL_SCREEN */ || state == 4 /* QUNS_PRESENTATION_MODE */;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         public struct RECT { public int Left, Top, Right, Bottom; }
 
         [DllImport("user32.dll")]

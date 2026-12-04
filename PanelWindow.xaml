@@ -103,6 +103,20 @@
                 </StackPanel>
             </Border>
 
+            <!-- ===== The Shiba: its mood follows your day (no timers, no numbers) ===== -->
+            <Button x:Name="ShibaCard" Style="{StaticResource CardButton}" Margin="0,10,0,0" Padding="10,8,12,8"
+                    Click="ShibaCard_Click" ToolTip="Breaks &amp; Bedtime settings">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ContentControl x:Name="ShibaHost" Width="84" Height="46" VerticalAlignment="Center" />
+                    <TextBlock x:Name="ShibaLine" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
+                               TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource Text.Secondary}" />
+                </Grid>
+            </Button>
+
             <!-- ===== Footer ===== -->
             <Grid Margin="4,8,0,-2">
                 <TextBlock x:Name="FooterText" Text="Switchboard" FontSize="11.5" VerticalAlignment="Center"

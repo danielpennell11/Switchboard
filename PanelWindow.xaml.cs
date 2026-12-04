@@ -37,6 +37,7 @@ namespace Switchboard
             Theme.Changed += () => { ApplyGlass(); if (IsVisible) BuildTiles(); };
             app.Awake.Changed += UpdateAwake;
             app.ShortcutsChanged += BuildTiles;
+            app.Wellbeing.MoodChanged += () => { if (IsVisible) UpdateShiba(); };
             app.SettingsChanged += () => { if (IsVisible) RefreshStatic(); };
             app.Msg.DisplaysChanged += () => { if (IsVisible) LoadMonitors(); };
             // The brightness sliders arrive after the panel opens (and DPI can change as it moves
@@ -120,8 +121,27 @@ namespace Switchboard
 
         // ---------- status ----------
 
+        ShibaPose? shownPose;
+
+        /// <summary>The Shiba's pose and line for right now.</summary>
+        void UpdateShiba()
+        {
+            ShibaCard.Visibility = app.Settings.ShowShibaInPanel ? Visibility.Visible : Visibility.Collapsed;
+            if (!app.Settings.ShowShibaInPanel) return;
+            var (pose, line) = app.Wellbeing.Mood;
+            if (shownPose != pose)
+            {
+                ShibaHost.Content = ShibaArt.CreateSized(pose, 84);
+                shownPose = pose;
+            }
+            ShibaLine.Text = line;
+        }
+
+        void ShibaCard_Click(object sender, RoutedEventArgs e) => app.ShowSettings("Breaks & Bedtime");
+
         void RefreshStatic()
         {
+            UpdateShiba();
             var s = app.Settings;
             OffHint.Text = string.IsNullOrWhiteSpace(s.HotkeyDisplaysOff) ? "Click to turn off" : App.PrettyHotkey(s.HotkeyDisplaysOff);
             BuildSwitchButtons();

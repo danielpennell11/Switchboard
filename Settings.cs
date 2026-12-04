@@ -91,6 +91,19 @@ namespace Switchboard
         public int KeepAwakeDefaultMinutes { get; set; } = 0;
         public bool KeepDisplaysOn { get; set; } = true;
 
+        // Breaks & bedtime (gentle reminders; nothing is ever blocked)
+        public bool RemindersEnabled { get; set; } = true;
+        /// <summary>Walk reminder after this many minutes at the PC without a 5-minute break. 0 = off.</summary>
+        public int WalkAfterMinutes { get; set; } = 60;
+        /// <summary>Touch-grass reminder once today's time at the PC adds up to this many hours. 0 = off.</summary>
+        public int GrassAfterHours { get; set; } = 8;
+        public bool BedtimeEnabled { get; set; } = true;
+        /// <summary>Minutes after midnight. Bedtime can be after midnight (e.g. 30 = 12:30 AM).</summary>
+        public int BedtimeMinutes { get; set; } = 23 * 60 + 30;
+        /// <summary>Minutes after midnight when bedtime ends and a new day starts counting.</summary>
+        public int MorningMinutes { get; set; } = 5 * 60;
+        public bool ShowShibaInPanel { get; set; } = true;
+
         // Shortcuts
         public List<ShortcutItem> Shortcuts { get; set; } = new List<ShortcutItem>();
 
