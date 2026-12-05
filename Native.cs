@@ -59,6 +59,36 @@ namespace Switchboard
             return TimeSpan.FromMilliseconds(ms);
         }
 
+        [DllImport("powrprof.dll")]
+        static extern uint CallNtPowerInformation(int level, IntPtr input, uint inputLength, out uint output, uint outputLength);
+
+        /// <summary>
+        /// True when some app is keeping the displays on, as video players and browsers do while a
+        /// video plays. Says nothing about which app; used so watching counts as being at the PC.
+        /// </summary>
+        public static bool DisplayRequired()
+        {
+            const int SystemExecutionState = 16;
+            const uint ES_DISPLAY_REQUIRED = 0x2;
+            return CallNtPowerInformation(SystemExecutionState, IntPtr.Zero, 0, out uint state, 4) == 0
+                && (state & ES_DISPLAY_REQUIRED) != 0;
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll")]
+        static extern bool CloseDesktop(IntPtr desktop);
+
+        /// <summary>True while the PC is locked (the lock screen owns the input desktop).</summary>
+        public static bool IsLocked()
+        {
+            const uint DESKTOP_SWITCHDESKTOP = 0x0100;
+            var d = OpenInputDesktop(0, false, DESKTOP_SWITCHDESKTOP);
+            if (d == IntPtr.Zero) return true;
+            CloseDesktop(d);
+            return false;
+        }
+
         [DllImport("shell32.dll")]
         static extern int SHQueryUserNotificationState(out int state);
 

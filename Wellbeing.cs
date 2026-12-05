@@ -38,6 +38,18 @@ namespace Switchboard
         public static readonly TimeSpan GrassRepeat = TimeSpan.FromMinutes(60);
         public static readonly TimeSpan BedtimeRepeat = TimeSpan.FromMinutes(30);
         static readonly TimeSpan MaxTick = TimeSpan.FromSeconds(60);            // sleep/hibernate gaps don't count
+        public static readonly TimeSpan WatchingCap = TimeSpan.FromHours(3);    // a video left playing longer than this = nobody's there
+
+        /// <summary>
+        /// How long the person has really been away. Watching a video (an app keeping the displays on)
+        /// counts as being at the PC even without touching the mouse; a locked PC or dark displays never do.
+        /// </summary>
+        public static TimeSpan Away(TimeSpan inputIdle, bool watching, bool locked, bool displaysOn)
+        {
+            if (locked || !displaysOn) return TimeSpan.MaxValue;
+            if (watching && inputIdle < WatchingCap) return TimeSpan.Zero;
+            return inputIdle;
+        }
 
         /// <summary>The counting day for <paramref name="now"/>: it rolls over at the morning time, not midnight.</summary>
         public static DateTime DayOf(DateTime now, int morningMinutes) => now.AddMinutes(-morningMinutes).Date;
@@ -114,11 +126,11 @@ namespace Switchboard
         {
             if (InBedtime(now, s)) return (ShibaPose.Sleepy, "It's getting late. Bed soon?");
             if (s.GrassAfterHours > 0 && st.TodaySeconds >= s.GrassAfterHours * 3600.0)
-                return (ShibaPose.Standing, "Some fresh air would be nice.");
+                return (ShibaPose.Grass, "Some fresh air would be nice.");
             if (s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0)
-                return (ShibaPose.Standing, "Up for a little walk?");
+                return (ShibaPose.Walking, "Up for a little walk?");
             if (s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0 * 0.75)
-                return (ShibaPose.Awake, "Getting a bit restless.");
+                return (ShibaPose.Restless, "Getting a bit restless.");
             return (ShibaPose.Awake, "Happy to see you.");
         }
     }
@@ -155,7 +167,10 @@ namespace Switchboard
             try
             {
                 var now = DateTime.Now;
-                var idle = Native.IdleTime();
+                bool displaysOn = app.Power.DisplaysOn;
+                // Our own Keep Awake also keeps the displays on, so it can't tell us someone's watching.
+                bool watching = !app.Awake.IsOn && Native.DisplayRequired();
+                var idle = WellbeingRules.Away(Native.IdleTime(), watching, Native.IsLocked(), displaysOn);
                 WellbeingRules.Tick(state, app.Settings, now, idle);
 
                 var due = WellbeingRules.Due(state, app.Settings, now, idle);
@@ -188,10 +203,10 @@ namespace Switchboard
             card?.Close();
             card = r switch
             {
-                Reminder.Walk => new ReminderCard(ShibaPose.Standing, "Time for a little walk?",
+                Reminder.Walk => new ReminderCard(ShibaPose.Walking, "Time for a little walk?",
                     "You've been at the PC a good while. A few minutes away does you both good.",
                     ("Going now", null), ("Later", null)),
-                Reminder.Grass => new ReminderCard(ShibaPose.Standing, "Go touch some grass?",
+                Reminder.Grass => new ReminderCard(ShibaPose.Grass, "Go touch some grass?",
                     "It's been a long day at the PC. Some fresh air would be nice.",
                     ("Good idea", null), ("Later", null)),
                 _ => new ReminderCard(ShibaPose.Sleepy, "It's getting late",

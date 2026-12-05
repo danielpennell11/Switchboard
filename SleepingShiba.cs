@@ -11,7 +11,7 @@ namespace Switchboard
 {
     /// <summary>
     /// The sleeping Shiba (see <see cref="ShibaArt"/>) for the goodnight screen, with a small moon.
-    /// Its z's drift up and away from its head while <see cref="StartZs"/> is running.
+    /// While <see cref="StartZs"/> is running it breathes and its z's drift up and away from its head.
     /// </summary>
     internal sealed class SleepingShiba : Viewbox
     {
@@ -20,10 +20,12 @@ namespace Switchboard
 
         readonly List<(TextBlock Z, ScaleTransform Scale, TranslateTransform Move)> zs = new();
         readonly List<AnimationClock> clocks = new();
+        readonly ShibaRig rig;
 
         public SleepingShiba(double width)
         {
-            var c = ShibaArt.Create(ShibaPose.Asleep);
+            rig = ShibaArt.Build(ShibaPose.Asleep);   // breathing, a dreamy ear twitch
+            var c = rig.Stage;
 
             var zBrush = ShibaArt.Brush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF));
             for (int i = 0; i < ZCount; i++) AddZ(c, zBrush);
@@ -51,6 +53,7 @@ namespace Switchboard
         public void StartZs()
         {
             StopZs();
+            rig.Start();
             var cycle = TimeSpan.FromSeconds(ZCycleSeconds);
             for (int i = 0; i < zs.Count; i++)
             {
@@ -70,6 +73,7 @@ namespace Switchboard
         /// <summary>Stops the z's so nothing animates while the goodnight screen is hidden.</summary>
         public void StopZs()
         {
+            rig.Stop();
             foreach (var clock in clocks) clock.Controller?.Stop();
             clocks.Clear();
             foreach (var (z, scale, move) in zs)

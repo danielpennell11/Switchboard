@@ -49,7 +49,7 @@ namespace Switchboard
                 UseAeroCaptionButtons = false,
             });
 
-            var shiba = ShibaArt.CreateSized(pose, 104);
+            var shiba = new ShibaView(pose, 104);
             shiba.VerticalAlignment = VerticalAlignment.Center;
             shiba.Margin = new Thickness(0, 0, 14, 0);
 

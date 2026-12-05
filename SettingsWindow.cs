@@ -593,7 +593,7 @@ namespace Switchboard
             for (int m = 4 * 60; m <= 10 * 60; m += 60) mornings.Add((ClockText(m), m));
 
             var hero = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 4, 0, 4) };
-            var shiba = ShibaArt.CreateSized(app.Wellbeing.Mood.Pose, 120);
+            var shiba = new ShibaView(app.Wellbeing.Mood.Pose, 120);
             hero.Children.Add(shiba);
             var blurb = Ui.Text("Your Shiba keeps an eye on how long you've been at the PC and gently suggests a walk, some fresh air, or bed. It never blocks anything, and there's no timer to watch.", 12.5, "Text.Secondary");
             blurb.TextWrapping = TextWrapping.Wrap;
@@ -651,7 +651,7 @@ namespace Switchboard
                     Row("Show the Shiba in the panel", "Its mood follows your day. Click it to come here.",
                         Ui.Switch(S.ShowShibaInPanel, v => { S.ShowShibaInPanel = v; Save(); }))),
                 details,
-                Note("Only time you're actively using the keyboard or mouse counts, and it's kept on this PC in activity.json. Switchboard doesn't record which apps you use, window titles or anything on screen."));
+                Note("Only time you're using the keyboard or mouse, or watching something, counts. It's kept on this PC in activity.json. Switchboard doesn't record which apps you use, window titles or anything on screen."));
         }
 
         // ---------- Shortcuts ----------

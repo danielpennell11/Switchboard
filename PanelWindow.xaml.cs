@@ -131,7 +131,7 @@ namespace Switchboard
             var (pose, line) = app.Wellbeing.Mood;
             if (shownPose != pose)
             {
-                ShibaHost.Content = ShibaArt.CreateSized(pose, 84);
+                ShibaHost.Content = new ShibaView(pose, 84);
                 shownPose = pose;
             }
             ShibaLine.Text = line;
