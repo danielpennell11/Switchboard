@@ -4,7 +4,7 @@ Windows tray launcher styled like macOS Control Center (.NET 8 WPF + a little Wi
 
 ## Build
 - `dotnet build -c Release` to check it compiles.
-- `build.cmd` publishes a local test copy to `dist\` and starts it (no update address, never self-updates).
+- `build.cmd` publishes a local test copy to `dist\` and starts it (no update address, never self-updates, never touches the launch-at-login entry; only the installed copy writes that).
 
 ## Releases and auto-update
 - Installer and self-update use Velopack (`Updater.cs`; `VelopackApp.Build().Run()` at the top of `Program.Main`, which replaces WPF's generated Main via `<StartupObject>`).

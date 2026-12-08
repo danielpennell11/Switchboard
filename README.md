@@ -24,7 +24,7 @@ The tray menu shows **Check for Updates**, or **Restart to Update to x.y.z** onc
 2. Commit and push to `main`.
 
 GitHub Actions (`.github/workflows/release.yml`) builds it, packages it with [Velopack](https://velopack.io) and publishes release `v0.3.1`.
-Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a local test copy in `dist\` that never updates itself.
+Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a local test copy in `dist\` that never updates itself and never sets itself to start with Windows.
 
 ## The panel
 

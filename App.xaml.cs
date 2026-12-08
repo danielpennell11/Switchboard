@@ -185,6 +185,13 @@ namespace Switchboard
 
         internal void ApplyLaunchAtLogin()
         {
+            // Only the installed copy may start with Windows. A test build (dist\, bin\) run by hand
+            // must never take over the login entry, or the next restart starts that old copy.
+            if (!Updater.IsInstalledCopy)
+            {
+                Log("Launch at login: left alone (not the installed copy).");
+                return;
+            }
             try
             {
                 using var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
