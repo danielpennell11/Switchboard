@@ -12,7 +12,8 @@ namespace Switchboard
     /// <summary>
     /// Keeps an installed Switchboard up to date from the GitHub releases it was built from.
     /// Checks shortly after start and then every few hours, downloads new versions in the background,
-    /// and installs them (a quick restart) once nothing would be interrupted.
+    /// and installs them (a quick restart) once nothing would be interrupted. With automatic updates
+    /// turned off it only looks, says once that a new version is out, and waits to be asked.
     /// Does nothing for a local developer build, which isn't installed and has no update address.
     /// </summary>
     internal sealed class Updater
@@ -27,6 +28,16 @@ namespace Switchboard
 
         /// <summary>The release that's downloaded and waiting to be installed, if any.</summary>
         public VelopackAsset Ready { get; private set; }
+
+        /// <summary>With automatic updates off: a newer version found on GitHub but not downloaded yet.</summary>
+        public string Available => available?.TargetFullRelease.Version.ToString();
+        UpdateInfo available;
+
+        /// <summary>Raised (with the version) when automatic updates are off and a newer version turns up.</summary>
+        public event Action<string> FoundUpdate;
+
+        /// <summary>When this returns false, nothing happens on its own; Check Now and Update and Restart still work.</summary>
+        public Func<bool> Automatic { get; set; } = () => true;
 
         /// <summary>Asked before installing automatically; return false to wait (e.g. Keep Awake is on).</summary>
         public Func<bool> CanRestartNow { get; set; } = () => true;
@@ -80,14 +91,46 @@ namespace Switchboard
             busy = true;
             try
             {
+                bool auto = Automatic();
                 if (Ready == null && DateTime.Now >= nextCheck)
                 {
                     nextCheck = DateTime.Now + CheckInterval;
-                    await CheckAsync(userAsked: false);
+                    if (auto) await CheckAsync(userAsked: false);
+                    else await LookAsync();
                 }
-                if (Ready != null && CanRestartNow()) InstallNow();
+                if (auto && Ready != null && CanRestartNow()) InstallNow();
             }
             finally { busy = false; }
+        }
+
+        /// <summary>Automatic updates off: only asks GitHub whether there's a newer version, and says so once.</summary>
+        async Task LookAsync()
+        {
+            try
+            {
+                var info = await mgr.CheckForUpdatesAsync();
+                if (info == null) return;
+                bool isNew = Available != info.TargetFullRelease.Version.ToString();
+                available = info;
+                if (isNew)
+                {
+                    App.Log("Updates: version " + Available + " is available (automatic updates are off).");
+                    FoundUpdate?.Invoke(Available);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("Updates: check failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>Downloads the newest version if needed, then installs it and restarts Switchboard. Returns a message if it couldn't.</summary>
+        public async Task<string> UpdateNowAsync()
+        {
+            string result = Ready != null ? "" : await CheckAsync();
+            if (Ready == null) return result;
+            InstallNow();
+            return "";
         }
 
         /// <summary>Checks GitHub for a newer version and downloads it. Returns a short status line.</summary>
@@ -107,6 +150,7 @@ namespace Switchboard
                 App.Log("Updates: downloading version " + target.Version + "…");
                 await mgr.DownloadUpdatesAsync(info);
                 Ready = target;
+                available = null;
                 App.Log("Updates: version " + target.Version + " downloaded; it installs when Switchboard is idle.");
                 Downloaded?.Invoke();
                 return "Version " + target.Version + " downloaded.";

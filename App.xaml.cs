@@ -49,7 +49,12 @@ namespace Switchboard
             bool wantOff = e.Args.Any(a => a.Equals("--displays-off", StringComparison.OrdinalIgnoreCase) || a.Equals("/off", StringComparison.OrdinalIgnoreCase));
             bool background = e.Args.Any(a => a.Equals("--background", StringComparison.OrdinalIgnoreCase));
 
-            mutex = new Mutex(true, InstanceName, out bool first);
+            // After Restart, the old copy may still be closing: wait for it rather than handing off to it.
+            bool restarting = e.Args.Any(a => a.Equals("--restart", StringComparison.OrdinalIgnoreCase));
+            mutex = new Mutex(false, InstanceName);
+            bool first;
+            try { first = mutex.WaitOne(restarting ? TimeSpan.FromSeconds(15) : TimeSpan.Zero); }
+            catch (AbandonedMutexException) { first = true; }   // the old copy ended without letting go
             if (!first)
             {
                 // Already running: hand the request to it.
@@ -104,8 +109,26 @@ namespace Switchboard
             {
                 CanRestartNow = () => !Awake.IsOn && Power.DisplaysOn && !GoodnightOverlay.IsShowing
                     && !panel.IsVisible && settingsWindow == null,
+                Automatic = () => Settings.AutoUpdate,
                 ExitApp = Quit,
             };
+            Updates.Downloaded += TrayMenuStale;
+            Updates.FoundUpdate += v => TrayMenuStale();
+            SettingsChanged += TrayMenuStale;
+            Awake.Changed += TrayMenuStale;
+            Theme.Changed += TrayMenuStale;
+            Updates.FoundUpdate += v =>
+            {
+                if (Settings.NotifiedUpdate == v) return;   // say so once per version
+                Settings.NotifiedUpdate = v;
+                SaveSettings();
+                Notify("Switchboard " + v + " is available", "Click to see the update in Settings.", () => ShowSettings("About"));
+            };
+
+            // Once after an update: what changed, and where to read more.
+            if (WhatsNew.ShouldShow(Settings))
+                Notify("Switchboard updated to " + WhatsNew.Version, WhatsNew.Current[0] + " Click to see what's new.", () => ShowSettings("About"), 10000);
+            SettingsStore.Save(Settings);   // remembers this version
 
             // Build the goodnight screen in the background so its first use is smooth.
             Dispatcher.InvokeAsync(async () =>
@@ -166,6 +189,18 @@ namespace Switchboard
             catch { }
         }
 
+        /// <summary>Quits and starts again in the tray (Settings › Advanced).</summary>
+        internal void Restart()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--background --restart") { UseShellExecute = false });
+                Log("Restarting.");
+                Quit();
+            }
+            catch (Exception ex) { Notify("Switchboard", "Couldn't restart: " + ex.Message); }
+        }
+
         internal void Quit()
         {
             if (quitting) return;
@@ -218,6 +253,12 @@ namespace Switchboard
         {
             if (Updates == null) return;
             if (Updates.Ready != null) { Updates.InstallNow(); return; }
+            if (Updates.Available != null)
+            {
+                string failed = await Updates.UpdateNowAsync();
+                if (failed.Length > 0) Notify("Switchboard", failed);
+                return;
+            }
             Notify("Switchboard", await Updates.CheckAsync());
         }
 
@@ -411,27 +452,49 @@ namespace Switchboard
             trayUpdate = TrayItem("Check for Updates", CheckForUpdates);
             menu.Items.Add(trayUpdate);
             menu.Items.Add(TrayItem("Quit Switchboard", Quit));
-            menu.Opening += (s, e) =>
-            {
-                trayAwake.Checked = Awake.IsOn;
-                trayAwake.Text = Awake.IsOn ? "Keep Awake  ·  " + Awake.Status : "Keep Awake";
-                // One "Switch Displays to …" item per other PC, right after Keep Awake.
-                foreach (var item in traySwitchItems) { menu.Items.Remove(item); item.Dispose(); }
-                traySwitchItems.Clear();
-                int at = menu.Items.IndexOf(trayAwake) + 1;
-                foreach (var pc in Settings.SwitchablePcs.ToList())
-                {
-                    var item = TrayItem("Switch Displays to " + pc.Name, () => SwitchInputs(pc));
-                    menu.Items.Insert(at++, item);
-                    traySwitchItems.Add(item);
-                }
-                trayUpdate.Visible = Updates != null && Updates.Enabled;
-                trayUpdate.Text = Updates?.Ready is { } ready ? "Restart to Update to " + ready.Version : "Check for Updates";
-                menu.BackColor = Theme.IsDark ? System.Drawing.Color.FromArgb(43, 43, 45) : System.Drawing.Color.FromArgb(249, 249, 250);
-            };
+            trayMenu = menu;
+            menu.Opening += (s, e) => RefreshTrayMenu();
+            RefreshTrayMenu();
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (s, e) => { if (e.Button == WF.MouseButtons.Left) panel?.Toggle(); };
-            tray.BalloonTipClicked += (s, e) => ShowPanel();
+            tray.BalloonTipClicked += (s, e) => { var click = balloonClick ?? ShowPanel; balloonClick = null; click(); };
+            tray.BalloonTipClosed += (s, e) => balloonClick = null;
+        }
+
+        WF.ContextMenuStrip trayMenu;
+
+        /// <summary>
+        /// Fills the tray menu in with the current state. Kept up to date ahead of time as well as on opening:
+        /// Windows places the menu using its size from before Opening, so a menu that grows then (a
+        /// "Switch Displays to …" item) used to open away from the cursor the first time.
+        /// </summary>
+        void RefreshTrayMenu()
+        {
+            var menu = trayMenu;
+            if (menu == null) return;
+            trayAwake.Checked = Awake.IsOn;
+            trayAwake.Text = Awake.IsOn ? "Keep Awake  ·  " + Awake.Status : "Keep Awake";
+            // One "Switch Displays to …" item per other PC, right after Keep Awake.
+            foreach (var item in traySwitchItems) { menu.Items.Remove(item); item.Dispose(); }
+            traySwitchItems.Clear();
+            int at = menu.Items.IndexOf(trayAwake) + 1;
+            foreach (var pc in Settings.SwitchablePcs.ToList())
+            {
+                var item = TrayItem("Switch Displays to " + pc.Name, () => SwitchInputs(pc));
+                menu.Items.Insert(at++, item);
+                traySwitchItems.Add(item);
+            }
+            trayUpdate.Visible = Updates != null && Updates.Enabled;
+            trayUpdate.Text = Updates?.Ready is { } ready ? "Restart to Update to " + ready.Version
+                : Updates?.Available is string available ? "Update to " + available + " and Restart"
+                : "Check for Updates";
+            menu.BackColor = Theme.IsDark ? System.Drawing.Color.FromArgb(43, 43, 45) : System.Drawing.Color.FromArgb(249, 249, 250);
+        }
+
+        /// <summary>Refreshes the tray menu between uses, never while it's open.</summary>
+        void TrayMenuStale()
+        {
+            if (trayMenu != null && !trayMenu.Visible) RefreshTrayMenu();
         }
 
         static WF.ToolStripMenuItem TrayItem(string text, Action click)
@@ -463,9 +526,13 @@ namespace Switchboard
             if (tray.Text.Length > 63) tray.Text = tray.Text.Substring(0, 63);
         }
 
-        internal void Notify(string title, string text)
+        Action balloonClick;
+
+        /// <summary>A Windows notification. Clicking it runs <paramref name="onClick"/>, or opens the panel.</summary>
+        internal void Notify(string title, string text, Action onClick = null, int ms = 5000)
         {
-            try { tray?.ShowBalloonTip(5000, title, text, WF.ToolTipIcon.None); } catch { }
+            balloonClick = onClick;
+            try { tray?.ShowBalloonTip(ms, title, text, WF.ToolTipIcon.None); } catch { }
         }
 
         // ---------- resources / logging ----------

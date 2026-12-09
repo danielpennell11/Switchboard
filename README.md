@@ -6,7 +6,7 @@ A tray launcher for Windows, styled like macOS Control Center.
 
 Download **Switchboard-win-Setup.exe** from the latest release on the repo's GitHub **Releases** page and run it.
 It installs to `%LocalAppData%\Switchboard`, adds a Start menu shortcut and an uninstaller (Settings › Apps), and starts Switchboard.
-No .NET install is needed, and it installs just for you, without admin rights.
+It installs just for you, without admin rights. Switchboard uses Microsoft's .NET 10 Desktop Runtime; Setup installs it if your PC doesn't have it yet, which keeps the download small.
 
 Switchboard isn't code-signed yet, so Windows may show **"Windows protected your PC"** the first time you run Setup. Click **More info**, then **Run anyway**. Updates after that install without the warning. A four-square icon appears in the tray. Click it, or press **Ctrl + Alt + Space**.
 
@@ -18,12 +18,19 @@ Switchboard updates itself. Shortly after it starts, and every 4 hours, it check
 It installs the update (a quick restart, back into the tray) once nothing would be interrupted: Keep Awake is off, the displays are on, and no Switchboard window is open.
 The tray menu shows **Check for Updates**, or **Restart to Update to x.y.z** once one is downloaded. The same is under Settings › About.
 
+Prefer to choose when? Turn off **Update automatically** in Settings › About. Switchboard then only tells you once when a new version is out, and **Update and Restart** (in About or the tray menu) installs it.
+
+After an update, a notification says what's new; the notes are listed in Settings › About.
+
+Something not working? Settings › Advanced › **Copy diagnostics** copies a report (versions, what each display answers over DDC/CI, your settings and the recent log) to paste into an issue. It includes your monitor and PC names.
+
 ### Publishing a new version
 
 1. Change the code and raise `<Version>` in `Switchboard.csproj` (e.g. 0.3.0 → 0.3.1).
-2. Commit and push to `main`.
+2. For changes people will notice, add notes for that version in `WhatsNew.cs`.
+3. Commit and push to `main`.
 
-GitHub Actions (`.github/workflows/release.yml`) builds it, packages it with [Velopack](https://velopack.io) and publishes release `v0.3.1`.
+GitHub Actions (`.github/workflows/release.yml`) runs the tests (`tests/Switchboard.Tests`), builds it, packages it with [Velopack](https://velopack.io) and publishes release `v0.3.1`.
 Pushes that don't change `<Version>` don't publish anything. `build.cmd` makes a local test copy in `dist\` that never updates itself and never sets itself to start with Windows.
 
 ## The panel

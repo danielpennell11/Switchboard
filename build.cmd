@@ -9,7 +9,7 @@ where dotnet >nul 2>nul
 if errorlevel 1 (
   echo The .NET SDK isn't installed. Install it with this command, then run build.cmd again:
   echo.
-  echo     winget install Microsoft.DotNet.SDK.8
+  echo     winget install Microsoft.DotNet.SDK.10
   echo.
   pause
   exit /b 1

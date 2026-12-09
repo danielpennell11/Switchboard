@@ -57,6 +57,14 @@ namespace Switchboard
         public bool FirstRun { get; set; } = true;
         public bool LaunchAtLogin { get; set; } = true;
 
+        // Updates
+        /// <summary>Off: Switchboard only says once that a new version is out; Update and Restart installs it.</summary>
+        public bool AutoUpdate { get; set; } = true;
+        /// <summary>The version already announced with automatic updates off, so it's only said once.</summary>
+        public string NotifiedUpdate { get; set; }
+        /// <summary>The version that last ran, so "What's new" shows once after an update.</summary>
+        public string LastVersion { get; set; }
+
         // Appearance
         public string Theme { get; set; } = "System";   // System, Light, Dark
         public bool UseGlass { get; set; } = true;

@@ -64,6 +64,7 @@ namespace Switchboard
             builders["Keep Awake"] = KeepAwakePage;
             builders["Shortcuts"] = ShortcutsPage;
             builders["Breaks & Bedtime"] = BreaksPage;
+            builders["Advanced"] = AdvancedPage;
             builders["About"] = AboutPage;
 
             SourceInitialized += (s, e) => ApplyGlass();
@@ -106,6 +107,7 @@ namespace Switchboard
             AddNav(stack, "Keep Awake", "I.Cup", Color.FromRgb(0xFF, 0xA9, 0x3A), Color.FromRgb(0xF0, 0x7A, 0x00));
             AddNav(stack, "Shortcuts", "I.Grid", Color.FromRgb(0xBF, 0x5A, 0xF2), Color.FromRgb(0x8E, 0x44, 0xD6));
             AddNav(stack, "Breaks & Bedtime", "I.Paw", Color.FromRgb(0xF2, 0xA9, 0x5C), Color.FromRgb(0xD9, 0x7A, 0x2B));
+            AddNav(stack, "Advanced", "I.Sliders", Color.FromRgb(0x5E, 0xD3, 0x8A), Color.FromRgb(0x24, 0xA1, 0x50));
             AddNav(stack, "About", "I.Info", Color.FromRgb(0x8E, 0x8E, 0x93), Color.FromRgb(0x63, 0x63, 0x66));
             return stack;
         }
@@ -767,15 +769,75 @@ namespace Switchboard
             if (u.Ready != null)
                 return Row("Updates", "Version " + u.Ready.Version + " is downloaded.",
                     Ui.Pill("Restart to Update", () => u.InstallNow()));
+            if (u.Available is string available)
+            {
+                Button update = null;
+                update = Ui.Pill("Update and Restart", async () =>
+                {
+                    update.IsEnabled = false;
+                    update.Content = "Downloading…";
+                    string failed = await u.UpdateNowAsync();
+                    if (failed.Length == 0 || !IsLoaded) return;
+                    app.Notify("Switchboard", failed);
+                    if (currentPage == "About") ShowPage("About");
+                });
+                return Row("Updates", "Version " + available + " is available.", update);
+            }
             Button check = null;
             check = Ui.Pill("Check Now", async () =>
             {
                 check.IsEnabled = false;
+                check.Content = "Checking for Updates…";
+                var shown = Task.Delay(800);   // long enough to read, even when GitHub answers at once
                 string result = await u.CheckAsync();
-                ShowPage("About");
+                await shown;
+                if (!IsLoaded) return;
+                if (currentPage == "About") ShowPage("About");
                 app.Notify("Switchboard", result);
             }, primary: false);
-            return Row("Updates", "Checked every 4 hours. Updates install when Switchboard is idle.", check);
+            return Row("Updates", "Look for a newer version now.", check);
+        }
+
+        FrameworkElement AutoUpdateRow()
+        {
+            var u = app.Updates;
+            if (u == null || !u.Enabled) return null;
+            return Row("Update automatically", "Checks every 4 hours and installs when Switchboard is idle. Off: you're told when there's a new version.",
+                Ui.Switch(S.AutoUpdate, v => { S.AutoUpdate = v; Save(); }));
+        }
+
+        FrameworkElement WhatsNewGroup()
+        {
+            if (WhatsNew.Current is not string[] notes) return null;
+            return Group("What's New in " + WhatsNew.Version, notes.Select(n => Row(n, null, null)).ToArray());
+        }
+
+        // ---------- Advanced ----------
+
+        FrameworkElement AdvancedPage()
+        {
+            Button copy = null;
+            copy = Ui.Pill("Copy", async () =>
+            {
+                copy.IsEnabled = false;
+                copy.Content = "Reading displays…";
+                try
+                {
+                    string report = await Diagnostics.BuildAsync(app);
+                    Clipboard.SetText(report);
+                    app.Notify("Diagnostics copied", "Paste them into a GitHub issue or a message.");
+                }
+                catch (Exception ex) { app.Notify("Switchboard", "Couldn't copy diagnostics: " + ex.Message); }
+                if (!IsLoaded) return;
+                copy.Content = "Copy";
+                copy.IsEnabled = true;
+            }, primary: false);
+
+            return Page("Advanced",
+                Group(null,
+                    Row("Copy diagnostics", "Versions, your displays and what they answer, other PCs, settings and the recent log, for a bug report. Includes your monitor and PC names.", copy),
+                    Row("Restart Switchboard", "Quits and starts again in the tray. Handy after plugging in a display.",
+                        Ui.Pill("Restart", () => app.Restart(), primary: false))));
         }
 
         FrameworkElement AboutPage()
@@ -800,8 +862,11 @@ namespace Switchboard
 
             return Page("About",
                 hero,
+                WhatsNewGroup(),
                 Group(null,
-                    UpdatesRow(),
+                    AutoUpdateRow(),
+                    UpdatesRow()),
+                Group(null,
                     Row("Settings and log", SettingsStore.Folder,
                         Ui.Pill("Open Folder", () => { try { Process.Start("explorer.exe", "\"" + SettingsStore.Folder + "\""); } catch { } }, primary: false)),
                     Row("Quit Switchboard", "Keep Awake turns off when Switchboard quits.",

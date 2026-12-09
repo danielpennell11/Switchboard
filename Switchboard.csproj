@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -13,17 +13,19 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>Switchboard.Program</StartupObject>
-    <Version>0.7.1</Version>
+    <Version>0.8.0</Version>
     <Product>Switchboard</Product>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
-    <!-- Self-contained: no .NET runtime needed on the machine that runs it.
-         Not single-file, so Velopack can ship small delta updates. -->
+    <!-- Uses the shared .NET 10 Desktop Runtime, which Setup installs if it's missing (the framework option of vpk pack),
+         so the installer and updates stay small. Not single-file, so Velopack can ship delta updates. -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>true</SelfContained>
+    <SelfContained>false</SelfContained>
     <DebugType>none</DebugType>
+    <!-- WFO0003 wants WinForms DPI settings in code; this is a WPF app, whose per-monitor DPI belongs in app.manifest -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
   <!-- The release workflow passes -p:UpdateUrl=https://github.com/<owner>/<repo>; local builds leave it empty (no updates). -->
@@ -32,6 +34,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="tests/**" />
+    <None Remove="tests/**" />
+    <Page Remove="tests/**" />
+    <InternalsVisibleTo Include="Switchboard.Tests" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
