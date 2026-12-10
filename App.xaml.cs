@@ -72,13 +72,28 @@ namespace Switchboard
 
             DispatcherUnhandledException += (s, a) =>
             {
-                Log("Unhandled: " + a.Exception);
                 a.Handled = true;
+                if (IsRenderFailure(a.Exception))
+                {
+                    // Logged once: a dead render thread throws on every window message after this.
+                    if (!recovering) Log("Unhandled: " + a.Exception);
+                    RecoverFromRenderFailure();
+                    return;
+                }
+                Log("Unhandled: " + a.Exception);
             };
             AppDomain.CurrentDomain.UnhandledException += (s, a) => Log("Fatal: " + a.ExceptionObject);
             TaskScheduler.UnobservedTaskException += (s, a) => { Log("Task: " + a.Exception); a.SetObserved(); };
 
             WF.Application.EnableVisualStyles();
+
+            // Developer builds only: SWITCHBOARD_SIMULATE_RENDER_FAILURE=1 fakes a dead render thread after a few seconds.
+            if (!Updater.IsInstalledCopy && Environment.GetEnvironmentVariable("SWITCHBOARD_SIMULATE_RENDER_FAILURE") == "1")
+            {
+                var fail = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                fail.Tick += (s, a) => throw new System.Runtime.InteropServices.COMException("UCEERR_RENDERTHREADFAILURE (simulated)", unchecked((int)0x88980406));
+                fail.Start();   // keeps failing, like a real dead render thread
+            }
 
             Settings = SettingsStore.Load();
             Theme.Apply(Settings.Theme);
@@ -86,6 +101,11 @@ namespace Switchboard
             Msg = new MessageWindow();
             Awake = new KeepAwake(() => Settings);
             Power = new DisplayPower(Msg, () => Settings, Awake);
+
+            // Carried over a restart (Settings › Advanced, or recovering from a graphics driver reset).
+            if (e.Args.FirstOrDefault(a => a.StartsWith("--keep-awake=", StringComparison.OrdinalIgnoreCase)) is string awakeArg
+                && int.TryParse(awakeArg.Substring("--keep-awake=".Length), out int awakeMinutes))
+                Awake.Start(awakeMinutes);
 
             Msg.Hotkey += OnHotkey;
             Msg.ThemeChanged += () => Theme.Refresh();
@@ -189,16 +209,86 @@ namespace Switchboard
             catch { }
         }
 
-        /// <summary>Quits and starts again in the tray (Settings › Advanced).</summary>
+        /// <summary>Quits and starts again in the tray (Settings › Advanced). Keep Awake stays on if it was.</summary>
         internal void Restart()
         {
             try
             {
-                Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--background --restart") { UseShellExecute = false });
+                StartNewCopy();
                 Log("Restarting.");
                 Quit();
             }
             catch (Exception ex) { Notify("Switchboard", "Couldn't restart: " + ex.Message); }
+        }
+
+        /// <summary>Starts another copy in the tray that waits for this one to finish closing.</summary>
+        void StartNewCopy()
+        {
+            string args = "--background --restart";
+            if (Awake != null && Awake.IsOn)
+            {
+                int minutes = Awake.Mode == AwakeMode.Timed ? Math.Max(1, (int)Math.Ceiling((Awake.EndsAt - DateTime.UtcNow).TotalMinutes)) : 0;
+                args += " --keep-awake=" + minutes;
+            }
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath, args) { UseShellExecute = false });
+        }
+
+        // ---------- recovering from graphics driver resets ----------
+
+        bool recovering;
+        static readonly TimeSpan RecoveryWindow = TimeSpan.FromMinutes(30);
+        const int MaxRecoveries = 3;
+
+        /// <summary>
+        /// WPF's render thread died (UCEERR_* errors, 0x889804xx). It happens when the graphics driver resets or
+        /// Windows' desktop compositor crashes. WPF can't draw again in this process, so windows would only show
+        /// blank boxes: the only cure is a fresh process.
+        /// </summary>
+        internal static bool IsRenderFailure(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+                if (e is System.Runtime.InteropServices.COMException && ((uint)e.HResult & 0xFFFFFF00) == 0x88980400) return true;
+            return false;
+        }
+
+        /// <summary>The restarts already done inside <see cref="RecoveryWindow"/> (kept in a file, as each one is a new process).</summary>
+        internal static List<DateTime> RecentRecoveries(IEnumerable<string> lines, DateTime now) =>
+            lines.Select(l => long.TryParse(l, out long ticks) ? new DateTime(ticks, DateTimeKind.Utc) : DateTime.MinValue)
+                 .Where(t => t <= now && now - t < RecoveryWindow).ToList();
+
+        void RecoverFromRenderFailure()
+        {
+            if (recovering) return;
+            recovering = true;
+
+            string file = Path.Combine(SettingsStore.Folder, "recoveries.txt");
+            var now = DateTime.UtcNow;
+            List<DateTime> recent;
+            try { recent = RecentRecoveries(File.Exists(file) ? File.ReadAllLines(file) : Array.Empty<string>(), now); }
+            catch { recent = new List<DateTime>(); }
+            if (recent.Count >= MaxRecoveries)
+            {
+                Log($"Graphics: drawing failed again; not restarting ({MaxRecoveries} restarts in {RecoveryWindow.TotalMinutes:0} minutes).");
+                Notify("Switchboard can't draw its windows", "The graphics driver keeps resetting. Restart your PC, or update your graphics driver.");
+                return;
+            }
+            try { File.WriteAllLines(file, recent.Append(now).Select(t => t.Ticks.ToString())); } catch { }
+
+            Log("Graphics: the display driver reset and Switchboard can't draw anymore. Restarting Switchboard in a few seconds.");
+            // Give the driver a moment to finish resetting, so the new copy starts on a working GPU.
+            var wait = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            wait.Tick += (s, e) =>
+            {
+                wait.Stop();
+                try
+                {
+                    StartNewCopy();
+                    Cleanup();   // frees the tray icon, hotkeys, Keep Awake and the single-instance lock
+                }
+                catch (Exception ex) { Log("Graphics: couldn't restart: " + ex.Message); return; }
+                Environment.Exit(0);   // not Shutdown(): shutting WPF down with a dead render thread crashes
+            };
+            wait.Start();
         }
 
         internal void Quit()

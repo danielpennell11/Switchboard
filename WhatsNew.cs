@@ -10,6 +10,10 @@ namespace Switchboard
     {
         static readonly Dictionary<string, string[]> Notes = new()
         {
+            ["0.8.1"] = new[]
+            {
+                "If your graphics driver resets, Switchboard now restarts itself instead of showing blank grey windows.",
+            },
             ["0.8.0"] = new[]
             {
                 "Notes like these after each update, also listed in Settings › About.",

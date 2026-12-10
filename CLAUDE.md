@@ -19,4 +19,5 @@ Windows tray launcher styled like macOS Control Center (.NET 10 WPF + a little W
 - The app is framework-dependent (`SelfContained=false`); `vpk pack --framework net10.0-x64-desktop` makes Setup and updates install the .NET 10 Desktop Runtime when missing. Keep that in step with `TargetFramework`.
 - Settings › About › Update automatically (`AutoUpdate`): when off, the updater only looks and notifies once per version (`NotifiedUpdate`); Update and Restart installs.
 - Automatic updates install only when Keep Awake is off, displays are on, and no panel/settings window is open (`App.OnStartup`).
+- If WPF's render thread dies (UCEERR_* COMException, e.g. after an NVIDIA driver reset or a dwm.exe crash), every window draws blank: `App.RecoverFromRenderFailure` starts a fresh copy (`--restart`, carrying Keep Awake via `--keep-awake=<minutes>`) and exits, at most 3 times per 30 minutes (`recoveries.txt`). Test it in a developer build with `SWITCHBOARD_SIMULATE_RENDER_FAILURE=1`.
 - User data lives in `%AppData%\Switchboard` (settings, log), separate from the install folder `%LocalAppData%\Switchboard`.
