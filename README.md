@@ -84,6 +84,7 @@ Switchboard's Shiba keeps an eye on how long you've been at the PC and gently su
 - **Walk reminder:** after an hour at the PC without a break (stepping away for 5 minutes counts as one).
 - **Touch-grass reminder:** once your time at the PC today adds up to 8 hours.
 - **Bedtime reminder:** from 11:30 PM until 5 AM, if you're still at the PC. Its **Goodnight** button plays the goodnight screen and turns off the displays.
+- **Snooze:** the walk and bedtime cards have a Snooze menu (10 minutes to 2 hours, or *Rest of tonight* for bedtime). A snoozed reminder comes back as soon as the snooze ends; taking a break ends a walk snooze.
 - At most one reminder every 30 minutes, shown in a small card above the tray that never takes focus. Reminders wait while the displays are off or an exclusive full-screen game or presentation is running.
 - The Shiba in the panel shows its mood (happy, restless, ready for a walk, sleepy), never a number. Each mood has its own little animation: wagging and blinking, fidgeting, trotting, sniffing the grass with a butterfly about, nodding off and yawning. They stay still if Windows' animation effects are turned off.
 

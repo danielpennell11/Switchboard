@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -25,7 +26,9 @@ namespace Switchboard
         /// <summary>Shown from Settings as a preview: marked as such, nothing else changes.</summary>
         public bool Preview { set => previewTag.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
 
-        public ReminderCard(ShibaPose pose, string title, string text, (string Label, Action Click) primary, (string Label, Action Click) secondary)
+        /// <param name="snoozes">Choices for a Snooze button's menu (label, minutes); none means no Snooze button.</param>
+        public ReminderCard(ShibaPose pose, string title, string text, (string Label, Action Click) primary, (string Label, Action Click) secondary,
+                            IReadOnlyList<(string Label, int Minutes)> snoozes = null, Action<int> onSnooze = null)
         {
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -68,7 +71,9 @@ namespace Switchboard
             words.Children.Add(previewTag);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            if (snoozes != null && snoozes.Count > 0) buttons.Children.Add(SnoozeButton(snoozes, onSnooze));
             var second = Ui.Pill(secondary.Label, () => { secondary.Click?.Invoke(); HideCard(); }, primary: false);
+            if (buttons.Children.Count > 0) second.Margin = new Thickness(8, 0, 0, 0);
             var first = Ui.Pill(primary.Label, () => { HideCard(); primary.Click?.Invoke(); });
             first.Margin = new Thickness(8, 0, 0, 0);
             buttons.Children.Add(second);
@@ -104,6 +109,35 @@ namespace Switchboard
 
             autoHide = new DispatcherTimerLite(ShowFor, HideCard);
         }
+
+        /// <summary>"Snooze ⌄": opens a menu of times. The card waits while the menu is open.</summary>
+        Button SnoozeButton(IReadOnlyList<(string Label, int Minutes)> snoozes, Action<int> onSnooze)
+        {
+            var label = new StackPanel { Orientation = Orientation.Horizontal };
+            label.Children.Add(new TextBlock { Text = "Snooze", VerticalAlignment = VerticalAlignment.Center });
+            var chevron = Ui.Icon("I.ChevronDown", 10);
+            chevron.Margin = new Thickness(5, 1, 0, 0);
+            chevron.VerticalAlignment = VerticalAlignment.Center;
+            label.Children.Add(chevron);
+            var button = new Button { Style = Ui.Style("SecondaryButton"), Content = label };
+
+            var menu = new ContextMenu();
+            foreach (var (text, minutes) in snoozes)
+                menu.Items.Add(Ui.Item(text, () => { onSnooze?.Invoke(minutes); HideCard(); }));
+            menu.Opened += (s, e) => autoHide.Stop();
+            menu.Closed += (s, e) => { if (IsVisible) autoHide.Start(); };
+            button.Click += (s, e) =>
+            {
+                menu.PlacementTarget = button;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;   // the card sits at the bottom of the screen
+                menu.IsOpen = true;
+            };
+            SnoozeMenu = menu;
+            return button;
+        }
+
+        /// <summary>The Snooze menu, if the card has one (for tests and the harness).</summary>
+        internal ContextMenu SnoozeMenu { get; private set; }
 
         public void ShowCard()
         {

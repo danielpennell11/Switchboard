@@ -10,6 +10,10 @@ namespace Switchboard
     {
         static readonly Dictionary<string, string[]> Notes = new()
         {
+            ["0.8.2"] = new[]
+            {
+                "The walk and bedtime reminders have a Snooze button: pick 10 minutes up to 2 hours, or \"Rest of tonight\" for bedtime.",
+            },
             ["0.8.1"] = new[]
             {
                 "If your graphics driver resets, Switchboard now restarts itself instead of showing blank grey windows.",

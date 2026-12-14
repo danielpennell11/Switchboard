@@ -145,4 +145,79 @@ public class ReminderTests
         Assert.Equal(ShibaPose.Sleepy, bed.Pose);
         Assert.DoesNotContain(happy.Line + walk.Line + bed.Line, char.IsDigit);
     }
+
+    // ---------- snooze ----------
+
+    /// <summary>Like Run, but snoozes the first card of kind <paramref name="snooze"/> for <paramref name="minutes"/>.</summary>
+    static List<(DateTime At, Reminder What)> RunSnoozing(ActivityState st, AppSettings s, DateTime from, int length, Reminder snooze, int minutes, Func<DateTime, TimeSpan> idleAt = null)
+    {
+        idleAt ??= Active;
+        bool snoozed = false;
+        var shown = new List<(DateTime, Reminder)>();
+        for (var t = from; t < from.AddMinutes(length); t = t.AddSeconds(15))
+        {
+            var idle = idleAt(t);
+            WellbeingRules.Tick(st, s, t, idle);
+            var due = WellbeingRules.Due(st, s, t, idle);
+            if (due == Reminder.None) continue;
+            WellbeingRules.Shown(st, due, t);
+            shown.Add((t, due));
+            if (due == snooze && !snoozed) { WellbeingRules.Snooze(st, s, due, minutes, t); snoozed = true; }
+        }
+        return shown;
+    }
+
+    [Fact]
+    public void Snoozed_walk_comes_back_when_the_snooze_ends_not_before()
+    {
+        // Walk at 11:00, snoozed 10 minutes: back at 11:10, sooner than the usual 30-minute gap.
+        var r = RunSnoozing(new ActivityState(), Defaults, Day.AddHours(10), 75, Reminder.Walk, 10);
+        Assert.Equal(new[] { Day.AddHours(11), Day.AddHours(11).AddMinutes(10) }, r.Select(x => x.At));
+    }
+
+    [Fact]
+    public void Long_walk_snooze_holds_back_the_usual_repeats()
+    {
+        // Snoozed 2 hours at 11:00: no 11:30, 12:00 or 12:30 nudges; back at 1:00.
+        var r = RunSnoozing(new ActivityState(), Defaults, Day.AddHours(10), 185, Reminder.Walk, 120);
+        Assert.Equal(new[] { Day.AddHours(11), Day.AddHours(13) }, r.Where(x => x.What == Reminder.Walk).Select(x => x.At));
+    }
+
+    [Fact]
+    public void Taking_the_walk_ends_the_snooze()
+    {
+        // Snoozed 30 minutes at 11:00, then a 10-minute break at 11:10: nothing at 11:30.
+        var start = Day.AddHours(10);
+        var r = RunSnoozing(new ActivityState(), Defaults, start, 100, Reminder.Walk, 30,
+            t => t >= Day.AddHours(11).AddMinutes(10) && t < Day.AddHours(11).AddMinutes(20) ? TimeSpan.FromMinutes(6) : TimeSpan.FromSeconds(5));
+        Assert.Equal(new[] { Day.AddHours(11) }, r.Select(x => x.At));
+    }
+
+    [Fact]
+    public void Snoozed_bedtime_comes_back_after_the_snooze()
+    {
+        // Bedtime at 11:30 PM, snoozed 15 minutes: back at 11:45 PM.
+        var r = RunSnoozing(new ActivityState(), Defaults, Day.AddHours(23), 50, Reminder.Bedtime, 15);
+        Assert.Equal(new[] { Day.AddHours(23.5), Day.AddHours(23.75) }, r.Where(x => x.What == Reminder.Bedtime).Select(x => x.At));
+    }
+
+    [Fact]
+    public void Rest_of_tonight_quiets_bedtime_until_morning()
+    {
+        var st = new ActivityState();
+        var r = RunSnoozing(st, Defaults, Day.AddHours(23), 6 * 60, Reminder.Bedtime, WellbeingRules.RestOfTonight,
+            t => (t - Day.AddHours(23)).TotalMinutes % 50 >= 44 ? TimeSpan.FromMinutes(6) : TimeSpan.FromSeconds(5));   // breaks, so walks stay out of it
+        Assert.Equal(new[] { Day.AddHours(23.5) }, r.Where(x => x.What == Reminder.Bedtime).Select(x => x.At));
+        // ...and the next night it's back.
+        var next = Run(st, Defaults, Day.AddDays(1).AddHours(23), 45, Active);
+        Assert.Contains(next, x => x.What == Reminder.Bedtime);
+    }
+
+    [Fact]
+    public void Snooze_menus_offer_a_range_of_times()
+    {
+        Assert.True(WellbeingRules.WalkSnoozes.Length >= 4);
+        Assert.Contains(WellbeingRules.BedtimeSnoozes, x => x.Minutes == WellbeingRules.RestOfTonight);
+        Assert.All(WellbeingRules.WalkSnoozes, x => Assert.True(x.Minutes > 0));
+    }
 }

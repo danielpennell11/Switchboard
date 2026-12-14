@@ -22,6 +22,10 @@ namespace Switchboard
         public double WalkShownAtStretch { get; set; } = -1;
         public DateTime? GrassShownAt { get; set; }
         public DateTime? BedtimeShownAt { get; set; }
+        /// <summary>Snoozed from the walk card: no walk reminder before this, then one right away if still due.</summary>
+        public DateTime? WalkSnoozedUntil { get; set; }
+        /// <summary>Snoozed from the bedtime card: no bedtime reminder before this, then one right away if still late.</summary>
+        public DateTime? BedtimeSnoozedUntil { get; set; }
     }
 
     /// <summary>
@@ -39,6 +43,19 @@ namespace Switchboard
         public static readonly TimeSpan BedtimeRepeat = TimeSpan.FromMinutes(30);
         static readonly TimeSpan MaxTick = TimeSpan.FromSeconds(60);            // sleep/hibernate gaps don't count
         public static readonly TimeSpan WatchingCap = TimeSpan.FromHours(3);    // a video left playing longer than this = nobody's there
+
+        /// <summary>Snooze choices on the walk card, in minutes.</summary>
+        public static readonly (string Label, int Minutes)[] WalkSnoozes =
+        {
+            ("10 minutes", 10), ("15 minutes", 15), ("30 minutes", 30), ("45 minutes", 45), ("1 hour", 60), ("2 hours", 120),
+        };
+
+        /// <summary>Snooze choices on the bedtime card, in minutes. <see cref="RestOfTonight"/> stops bedtime reminders until morning.</summary>
+        public const int RestOfTonight = -1;
+        public static readonly (string Label, int Minutes)[] BedtimeSnoozes =
+        {
+            ("10 minutes", 10), ("15 minutes", 15), ("30 minutes", 30), ("45 minutes", 45), ("1 hour", 60), ("Rest of tonight", RestOfTonight),
+        };
 
         /// <summary>
         /// How long the person has really been away. Watching a video (an app keeping the displays on)
@@ -73,6 +90,8 @@ namespace Switchboard
                 st.WalkShownAtStretch = -1;
                 st.GrassShownAt = null;
                 st.BedtimeShownAt = null;
+                st.WalkSnoozedUntil = null;
+                st.BedtimeSnoozedUntil = null;
             }
 
             var dt = st.LastTick == default ? TimeSpan.Zero : now - st.LastTick;
@@ -85,6 +104,7 @@ namespace Switchboard
             {
                 st.StretchSeconds = 0;          // stepped away: the stretch starts over
                 st.WalkShownAtStretch = -1;
+                st.WalkSnoozedUntil = null;     // and that was the walk, so the snooze is done
             }
             else if (idle < ActiveIdle)
             {
@@ -97,14 +117,24 @@ namespace Switchboard
         public static Reminder Due(ActivityState st, AppSettings s, DateTime now, TimeSpan idle)
         {
             if (!s.RemindersEnabled || idle >= ActiveIdle) return Reminder.None;   // only nudge someone who's there
+
+            bool inBedtime = InBedtime(now, s);
+            bool walkDue = s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0;
+            bool bedSnoozed = st.BedtimeSnoozedUntil is DateTime bedUntil && now < bedUntil;
+            bool walkSnoozed = st.WalkSnoozedUntil is DateTime walkUntil && now < walkUntil;
+
+            // A snooze that has run out comes back right away, whatever the usual gaps say.
+            if (st.BedtimeSnoozedUntil != null && !bedSnoozed && inBedtime) return Reminder.Bedtime;
+            if (st.WalkSnoozedUntil != null && !walkSnoozed && walkDue) return Reminder.Walk;
+
             if (st.LastReminderAt is DateTime last && now - last < MinGap) return Reminder.None;
 
-            if (InBedtime(now, s) && (st.BedtimeShownAt is not DateTime bed || now - bed >= BedtimeRepeat))
+            if (inBedtime && !bedSnoozed && (st.BedtimeShownAt is not DateTime bed || now - bed >= BedtimeRepeat))
                 return Reminder.Bedtime;
             if (s.GrassAfterHours > 0 && st.TodaySeconds >= s.GrassAfterHours * 3600.0
                 && (st.GrassShownAt is not DateTime grass || now - grass >= GrassRepeat))
                 return Reminder.Grass;
-            if (s.WalkAfterMinutes > 0 && st.StretchSeconds >= s.WalkAfterMinutes * 60.0
+            if (walkDue && !walkSnoozed
                 && (st.WalkShownAtStretch < 0 || st.StretchSeconds - st.WalkShownAtStretch >= WalkRepeat.TotalSeconds))
                 return Reminder.Walk;
             return Reminder.None;
@@ -115,10 +145,28 @@ namespace Switchboard
             st.LastReminderAt = now;
             switch (r)
             {
-                case Reminder.Walk: st.WalkShownAtStretch = st.StretchSeconds; break;
+                case Reminder.Walk: st.WalkShownAtStretch = st.StretchSeconds; st.WalkSnoozedUntil = null; break;
                 case Reminder.Grass: st.GrassShownAt = now; break;
-                case Reminder.Bedtime: st.BedtimeShownAt = now; break;
+                case Reminder.Bedtime: st.BedtimeShownAt = now; st.BedtimeSnoozedUntil = null; break;
             }
+        }
+
+        /// <summary>
+        /// Holds a walk or bedtime reminder back for <paramref name="minutes"/>; it shows again as soon as that's up,
+        /// if it's still due. <see cref="RestOfTonight"/> quiets bedtime until the morning time.
+        /// </summary>
+        public static void Snooze(ActivityState st, AppSettings s, Reminder r, int minutes, DateTime now)
+        {
+            DateTime until;
+            if (minutes == RestOfTonight)
+            {
+                until = now.Date.AddMinutes(s.MorningMinutes);
+                if (until <= now) until = until.AddDays(1);
+            }
+            else until = now.AddMinutes(Math.Max(1, minutes));
+
+            if (r == Reminder.Walk) st.WalkSnoozedUntil = until;
+            else if (r == Reminder.Bedtime) st.BedtimeSnoozedUntil = until;
         }
 
         /// <summary>The Shiba's mood for the panel: a pose and a short line, never a number.</summary>
@@ -205,16 +253,27 @@ namespace Switchboard
             {
                 Reminder.Walk => new ReminderCard(ShibaPose.Walking, "Time for a little walk?",
                     "You've been at the PC a good while. A few minutes away does you both good.",
-                    ("Going now", null), ("Later", null)),
+                    ("Going now", null), ("Later", null),
+                    WellbeingRules.WalkSnoozes, m => Snooze(Reminder.Walk, m, preview)),
                 Reminder.Grass => new ReminderCard(ShibaPose.Grass, "Go touch some grass?",
                     "It's been a long day at the PC. Some fresh air would be nice.",
                     ("Good idea", null), ("Later", null)),
                 _ => new ReminderCard(ShibaPose.Sleepy, "It's getting late",
                     "Time to wind down? Goodnight turns off the displays.",
-                    ("Goodnight", () => app.Power.TurnOff()), ("Not yet", null)),
+                    ("Goodnight", () => app.Power.TurnOff()), ("Not yet", null),
+                    WellbeingRules.BedtimeSnoozes, m => Snooze(Reminder.Bedtime, m, preview)),
             };
             card.Preview = preview;
             card.ShowCard();
+        }
+
+        /// <summary>From a card's Snooze menu. A preview's snooze changes nothing.</summary>
+        void Snooze(Reminder r, int minutes, bool preview)
+        {
+            if (preview) return;
+            WellbeingRules.Snooze(state, app.Settings, r, minutes, DateTime.Now);
+            App.Log($"Reminders: {r} snoozed until {(r == Reminder.Walk ? state.WalkSnoozedUntil : state.BedtimeSnoozedUntil):HH:mm}.");
+            Save();
         }
 
         public void Save()
