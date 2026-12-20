@@ -53,7 +53,18 @@ namespace Switchboard
         /// Whether a wake-up was only a nudge: the mouse shifted a few pixels (a phone buzzing on the desk, a bumped desk,
         /// sensor jitter) and nothing was clicked, typed or scrolled. Someone waking the PC on purpose moves the mouse further.
         /// </summary>
-        internal static bool IsNudge(bool realInput, double travelPixels) => !realInput && travelPixels < NudgePixels;
+        internal static bool IsNudge(bool realInput, double travelPixels, bool missedInput = false) =>
+            !realInput && !missedInput && travelPixels < NudgePixels;
+
+        /// <summary>
+        /// Windows saw keyboard or mouse input more recently than Switchboard's watch did. Windows hides input from the
+        /// watch while an app running as administrator is in front, or drops the watch if the PC was too busy; then a
+        /// key press would look like nothing happened. Missed input always counts as a person.
+        /// </summary>
+        internal static bool MissedInput(TimeSpan windowsIdle, TimeSpan? watchIdle) =>
+            watchIdle is not TimeSpan seen || windowsIdle + TimeSpan.FromMilliseconds(500) < seen;
+
+        bool Missed() => watch != null && MissedInput(Native.IdleTime(), watch.SinceLastSeen);
 
         /// <summary>
         /// True for a moment after the displays wake from a possible nudge, while Switchboard waits to see whether
@@ -171,7 +182,8 @@ namespace Switchboard
                 await Task.Delay(SettleMs);
                 if (watch == null || !offByUs || !DisplaysOn) return;
                 double travel = watch.Travel;
-                if (IsNudge(realInput, travel) && nudges < MaxNudges && !Native.IsLocked())
+                bool missed = Missed();
+                if (IsNudge(realInput, travel, missed) && nudges < MaxNudges && !Native.IsLocked())
                 {
                     nudges++;
                     App.Log($"Displays: woken by a mouse nudge ({travel:0} px, no click or key{(watch.Injected ? ", sent by an app" : "")}) after {(DateTime.UtcNow - offAt).TotalMinutes:0} min; turning them off again ({nudges}/{MaxNudges}).");
@@ -179,7 +191,7 @@ namespace Switchboard
                     BackToSleep();
                     return;
                 }
-                WokenByPerson($"keyboard or mouse ({(realInput ? "click or key" : $"{travel:0} px of mouse movement")})");
+                WokenByPerson($"keyboard or mouse ({(realInput ? "click or key" : missed ? "input Switchboard couldn't see, e.g. with an admin app in front" : $"{travel:0} px of mouse movement")})");
             }
             finally { Settling = false; }
         }
@@ -198,7 +210,7 @@ namespace Switchboard
             if (on && !DisplaysOn)
             {
                 bool inGuard = (DateTime.UtcNow - offAt).TotalMilliseconds < GuardMs;
-                if (inGuard && watch != null && !realInput && reissues < MaxReissues)
+                if (inGuard && watch != null && !realInput && !Missed() && reissues < MaxReissues)
                 {
                     // Woken by a small mouse bump right after turning off: put them back to sleep.
                     reissues++;
@@ -220,7 +232,7 @@ namespace Switchboard
                     return;
                 }
                 onAt = DateTime.UtcNow;
-                if (offByUs && !locked && watch != null && IsNudge(realInput, watch.Travel) && nudges < MaxNudges)
+                if (offByUs && !locked && watch != null && IsNudge(realInput, watch.Travel, Missed()) && nudges < MaxNudges)
                 {
                     // Maybe just a nudge: wait a moment before deciding (keeps Keep Awake's screen request paused).
                     SettleAfterWake();
@@ -272,6 +284,10 @@ namespace Switchboard
 
         public void ResetTravel() { Travel = 0; Injected = false; lastX = int.MinValue; }
 
+        long lastSeenAt;
+        /// <summary>How long since the watch last saw any keyboard or mouse event; null if it hasn't seen one.</summary>
+        public TimeSpan? SinceLastSeen => lastSeenAt == 0 ? null : TimeSpan.FromMilliseconds(Environment.TickCount64 - lastSeenAt);
+
         public InputWatch(Action onRealInput)
         {
             this.onRealInput = onRealInput;
@@ -287,6 +303,7 @@ namespace Switchboard
             if (code >= 0)
             {
                 int m = wParam.ToInt32();
+                lastSeenAt = Environment.TickCount64;
                 if ((System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 8) & 0x10) != 0) Injected = true;   // LLKHF_INJECTED
                 if (m == 0x0100 || m == 0x0104) onRealInput(); // WM_KEYDOWN, WM_SYSKEYDOWN
             }
@@ -298,6 +315,7 @@ namespace Switchboard
             if (code >= 0)
             {
                 int m = wParam.ToInt32();
+                lastSeenAt = Environment.TickCount64;
                 // MSLLHOOKSTRUCT: pt.x, pt.y, mouseData, flags.
                 int x = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 0), y = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 4);
                 if ((System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 12) & 0x1) != 0) Injected = true;    // LLMHF_INJECTED

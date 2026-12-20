@@ -10,6 +10,10 @@ namespace Switchboard
     {
         static readonly Dictionary<string, string[]> Notes = new()
         {
+            ["0.8.5"] = new[]
+            {
+                "Waking the displays always works, even with an app running as administrator in front: if Windows saw your keyboard or mouse, they stay on.",
+            },
             ["0.8.4"] = new[]
             {
                 "Displays you turn off stay off when the mouse gets nudged (a phone buzzing on the desk, a bumped desk), not just in the first two seconds. A click or key press still wakes them.",

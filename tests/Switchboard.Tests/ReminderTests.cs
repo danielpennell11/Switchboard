@@ -147,6 +147,17 @@ public class ReminderTests
     }
 
     [Theory]
+    [InlineData(0.2, 0.2, false)]     // the watch saw the same input Windows did
+    [InlineData(0.1, 900.0, true)]      // a key pressed with an admin app in front: Windows saw it, the watch didn't
+    [InlineData(0.1, null, true)]     // the watch has seen nothing at all (dropped by Windows)
+    [InlineData(600, 600.3, false)]   // nobody has touched anything
+    public void Input_the_watch_missed_counts_as_a_person(double windowsIdle, double? watchIdle, bool missed)
+    {
+        Assert.Equal(missed, DisplayPower.MissedInput(TimeSpan.FromSeconds(windowsIdle), watchIdle is double w ? TimeSpan.FromSeconds(w) : null));
+        if (missed) Assert.False(DisplayPower.IsNudge(realInput: false, travelPixels: 0, missedInput: true));
+    }
+
+    [Theory]
     [InlineData(false, 4, true)]      // a phone buzzing on the desk shifts the mouse a few pixels
     [InlineData(false, 59, true)]
     [InlineData(false, 300, false)]   // someone moving the mouse to wake the PC
