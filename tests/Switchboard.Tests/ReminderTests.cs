@@ -127,9 +127,31 @@ public class ReminderTests
     [InlineData(0, true, false, false, false)]    // displays off = away
     public void Watching_counts_but_locked_or_dark_never_does(double idleMinutes, bool watching, bool locked, bool displaysOn, bool present)
     {
-        var away = WellbeingRules.Away(TimeSpan.FromMinutes(idleMinutes), watching, locked, displaysOn);
+        var away = WellbeingRules.Away(TimeSpan.FromMinutes(idleMinutes), watching, locked, displaysOn, TimeSpan.FromHours(5));
         Assert.Equal(present, away < WellbeingRules.ActiveIdle);
     }
+
+    [Fact]
+    public void Displays_waking_by_themselves_arent_a_person()
+    {
+        // Displays turned off an hour ago, an app keeping them on woke them 1 minute ago, nobody has touched anything.
+        var away = WellbeingRules.Away(TimeSpan.FromMinutes(60), watching: true, locked: false, displaysOn: true, displaysOnFor: TimeSpan.FromMinutes(1));
+        Assert.True(away >= WellbeingRules.ActiveIdle);
+        // ...so no bedtime card at 12:48 AM.
+        var st = new ActivityState();
+        WellbeingRules.Tick(st, Defaults, Day.AddHours(24.8), away);
+        Assert.Equal(Reminder.None, WellbeingRules.Due(st, Defaults, Day.AddHours(24.8), away));
+        // Once they move the mouse, watching counts again.
+        var back = WellbeingRules.Away(TimeSpan.FromSeconds(30), watching: true, locked: false, displaysOn: true, displaysOnFor: TimeSpan.FromMinutes(1));
+        Assert.Equal(TimeSpan.Zero, back);
+    }
+
+    [Theory]
+    [InlineData(600, 600.2, true)]    // no input since they went off 10 minutes ago
+    [InlineData(0.1, 600, false)]     // a key or mouse move just woke them
+    [InlineData(30, 600, false)]      // touched 30 s ago while off (a mouse bump), then woke
+    public void Stray_wakes_are_input_free(double idleSeconds, double offSeconds, bool stray) =>
+        Assert.Equal(stray, DisplayPower.WokeByItself(TimeSpan.FromSeconds(idleSeconds), TimeSpan.FromSeconds(offSeconds)));
 
     [Fact]
     public void Moods_follow_the_day_without_numbers()

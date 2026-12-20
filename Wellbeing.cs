@@ -60,11 +60,13 @@ namespace Switchboard
         /// <summary>
         /// How long the person has really been away. Watching a video (an app keeping the displays on)
         /// counts as being at the PC even without touching the mouse; a locked PC or dark displays never do.
+        /// Watching only counts once someone has touched the keyboard or mouse since the displays last came on
+        /// (<paramref name="displaysOnFor"/>): displays that woke up on their own in the night aren't a person.
         /// </summary>
-        public static TimeSpan Away(TimeSpan inputIdle, bool watching, bool locked, bool displaysOn)
+        public static TimeSpan Away(TimeSpan inputIdle, bool watching, bool locked, bool displaysOn, TimeSpan displaysOnFor)
         {
             if (locked || !displaysOn) return TimeSpan.MaxValue;
-            if (watching && inputIdle < WatchingCap) return TimeSpan.Zero;
+            if (watching && inputIdle < WatchingCap && inputIdle < displaysOnFor) return TimeSpan.Zero;
             return inputIdle;
         }
 
@@ -218,7 +220,7 @@ namespace Switchboard
                 bool displaysOn = app.Power.DisplaysOn;
                 // Our own Keep Awake also keeps the displays on, so it can't tell us someone's watching.
                 bool watching = !app.Awake.IsOn && Native.DisplayRequired();
-                var idle = WellbeingRules.Away(Native.IdleTime(), watching, Native.IsLocked(), displaysOn);
+                var idle = WellbeingRules.Away(Native.IdleTime(), watching, Native.IsLocked(), displaysOn, app.Power.OnFor);
                 WellbeingRules.Tick(state, app.Settings, now, idle);
 
                 var due = WellbeingRules.Due(state, app.Settings, now, idle);

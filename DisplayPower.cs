@@ -25,8 +25,23 @@ namespace Switchboard
         volatile bool realInput;
         InputWatch watch;
 
+        const int MaxStrayWakes = 5;
+
+        DateTime onAt = DateTime.UtcNow;
+        bool offByUs;           // Switchboard turned them off, and nobody has woken them since
+        int strayWakes;
+
         public bool DisplaysOn { get; private set; } = true;
+        /// <summary>How long the displays have been on (zero while off).</summary>
+        public TimeSpan OnFor => DisplaysOn ? DateTime.UtcNow - onAt : TimeSpan.Zero;
         public event Action Changed;
+
+        /// <summary>
+        /// The displays came on with no keyboard or mouse input at all since they went off: an app, Windows or a
+        /// scheduled wake-up did it, not a person. (Allows a little slack for the clocks behind the two numbers.)
+        /// </summary>
+        internal static bool WokeByItself(TimeSpan inputIdle, TimeSpan offFor) =>
+            inputIdle + TimeSpan.FromSeconds(1) >= offFor;
 
         public DisplayPower(MessageWindow msg, Func<AppSettings> settings, KeepAwake awake)
         {
@@ -65,6 +80,8 @@ namespace Switchboard
 
                 realInput = false;
                 reissues = 0;
+                strayWakes = 0;
+                offByUs = true;
                 offAt = DateTime.UtcNow;
 
                 if (s.WiggleGuard)
@@ -130,6 +147,23 @@ namespace Switchboard
                     Post();
                     return;
                 }
+
+                var idle = Native.IdleTime();
+                var offFor = DateTime.UtcNow - offAt;
+                if (offByUs && !inGuard && WokeByItself(idle, offFor) && strayWakes < MaxStrayWakes)
+                {
+                    // Nobody touched anything: something else (an app keeping the screen on, Windows, a scheduled
+                    // wake-up) turned them on. They were turned off on purpose, so put them back.
+                    strayWakes++;
+                    App.Log($"Displays: came back on by themselves after {offFor.TotalMinutes:0} min with no keyboard or mouse input; turning them off again ({strayWakes}/{MaxStrayWakes}).");
+                    Post();
+                    return;
+                }
+                if (offByUs) App.Log(WokeByItself(idle, offFor)
+                    ? $"Displays: came back on by themselves after {offFor.TotalMinutes:0} min; leaving them on (woke {strayWakes} times already)."
+                    : $"Displays: woken by keyboard or mouse after {offFor.TotalMinutes:0} min.");
+                offByUs = false;
+                onAt = DateTime.UtcNow;
                 awake.SuspendDisplay(false);
             }
 

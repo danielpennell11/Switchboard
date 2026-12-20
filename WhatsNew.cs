@@ -10,6 +10,11 @@ namespace Switchboard
     {
         static readonly Dictionary<string, string[]> Notes = new()
         {
+            ["0.8.3"] = new[]
+            {
+                "Displays you turn off with Switchboard stay off until you touch the keyboard or mouse; if an app or Windows wakes them, Switchboard turns them off again.",
+                "Reminders no longer pop up when the displays wake up by themselves in the night.",
+            },
             ["0.8.2"] = new[]
             {
                 "The walk and bedtime reminders have a Snooze button: pick 10 minutes up to 2 hours, or \"Rest of tonight\" for bedtime.",
