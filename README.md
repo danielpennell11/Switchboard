@@ -62,7 +62,7 @@ Switchboard asks the Windows power manager to turn the displays off (`SC_MONITOR
 It also handles the things that usually make a button like this fail:
 
 - **It waits for you to let go.** Releasing a key or mouse button counts as input and would wake the screens straight away. Switchboard waits until every key and button is released, then waits for the delay you choose (½ second by default).
-- **It ignores small mouse bumps.** If only mouse movement wakes the displays in the first two seconds, Switchboard turns them back off. A click or key press always wakes them. You can turn this off in Settings › Displays.
+- **It ignores small mouse bumps.** If the displays wake from a few pixels of mouse movement with no click, key or scroll (a phone buzzing on the desk, a bumped desk), Switchboard turns them back off, however long they've been off. Each one is noted in the log. A click or key press always wakes them, and so does any wake while the PC is locked. You can turn this off in Settings › Displays.
 - **They stay off until you touch something.** If an app, Windows or a scheduled wake-up turns the displays back on with no keyboard or mouse input, Switchboard turns them off again (up to 5 times, and each one is noted in the log).
 - **It works with Keep Awake.** While the displays are off, Switchboard stops asking for them to stay on but keeps the PC awake, so a render can run overnight with the screens dark.
 

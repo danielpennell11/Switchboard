@@ -350,7 +350,7 @@ namespace Switchboard
                     Row("Delay", "Used when the goodnight screen is off. Gives your hand time to leave the mouse.",
                         Ui.Popup(delays, S.DisplayOffDelayMs, v => { S.DisplayOffDelayMs = v; Save(); })),
                     Row("Ignore small mouse bumps",
-                        "If the mouse only moves in the first two seconds, the displays go back off. A click or key press still wakes them.",
+                        "A small nudge of the mouse (a phone buzzing on the desk) doesn't wake the displays. Moving it properly, a click or a key press does.",
                         Ui.Switch(S.WiggleGuard, v => { S.WiggleGuard = v; Save(); })),
                     Row("Lock the PC too", "Locks Windows as the displays turn off.",
                         Ui.Switch(S.LockOnDisplayOff, v => { S.LockOnDisplayOff = v; Save(); }))),

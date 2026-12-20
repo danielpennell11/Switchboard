@@ -217,7 +217,7 @@ namespace Switchboard
             try
             {
                 var now = DateTime.Now;
-                bool displaysOn = app.Power.DisplaysOn;
+                bool displaysOn = app.Power.DisplaysOn && !app.Power.Settling;   // a nudge that may go back to sleep isn't "on"
                 // Our own Keep Awake also keeps the displays on, so it can't tell us someone's watching.
                 bool watching = !app.Awake.IsOn && Native.DisplayRequired();
                 var idle = WellbeingRules.Away(Native.IdleTime(), watching, Native.IsLocked(), displaysOn, app.Power.OnFor);
@@ -244,7 +244,7 @@ namespace Switchboard
 
         /// <summary>Never over the goodnight screen, with the displays off, or over an exclusive full-screen game or presentation.</summary>
         bool CanShowNow() =>
-            app.Power.DisplaysOn && !GoodnightOverlay.IsShowing && !Native.FullScreenBusy()
+            app.Power.DisplaysOn && !app.Power.Settling && !GoodnightOverlay.IsShowing && !Native.FullScreenBusy()
             && (card == null || !card.IsVisible);
 
         /// <summary>Shows a reminder card. Previews (from Settings) don't count as a real reminder.</summary>

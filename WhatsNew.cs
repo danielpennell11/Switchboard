@@ -10,6 +10,10 @@ namespace Switchboard
     {
         static readonly Dictionary<string, string[]> Notes = new()
         {
+            ["0.8.4"] = new[]
+            {
+                "Displays you turn off stay off when the mouse gets nudged (a phone buzzing on the desk, a bumped desk), not just in the first two seconds. A click or key press still wakes them.",
+            },
             ["0.8.3"] = new[]
             {
                 "Displays you turn off with Switchboard stay off until you touch the keyboard or mouse; if an app or Windows wakes them, Switchboard turns them off again.",

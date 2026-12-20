@@ -43,6 +43,24 @@ namespace Switchboard
         internal static bool WokeByItself(TimeSpan inputIdle, TimeSpan offFor) =>
             inputIdle + TimeSpan.FromSeconds(1) >= offFor;
 
+        /// <summary>Mouse travel (in screen pixels) below this, with no click, key or wheel, is a nudge, not a person.</summary>
+        internal const double NudgePixels = 60;
+        const int SettleMs = 1500;
+        const int MaxNudges = 20;
+        int nudges;
+
+        /// <summary>
+        /// Whether a wake-up was only a nudge: the mouse shifted a few pixels (a phone buzzing on the desk, a bumped desk,
+        /// sensor jitter) and nothing was clicked, typed or scrolled. Someone waking the PC on purpose moves the mouse further.
+        /// </summary>
+        internal static bool IsNudge(bool realInput, double travelPixels) => !realInput && travelPixels < NudgePixels;
+
+        /// <summary>
+        /// True for a moment after the displays wake from a possible nudge, while Switchboard waits to see whether
+        /// someone's really there. Reminders treat the displays as still off.
+        /// </summary>
+        public bool Settling { get; private set; }
+
         public DisplayPower(MessageWindow msg, Func<AppSettings> settings, KeepAwake awake)
         {
             this.msg = msg;
@@ -81,14 +99,15 @@ namespace Switchboard
                 realInput = false;
                 reissues = 0;
                 strayWakes = 0;
+                nudges = 0;
                 offByUs = true;
                 offAt = DateTime.UtcNow;
 
                 if (s.WiggleGuard)
                 {
+                    // Watches for the whole time the displays are off, so a nudge at 3 AM is caught too.
                     watch?.Dispose();
                     watch = new InputWatch(() => realInput = true);
-                    _ = EndGuardLater();
                 }
 
                 Post();
@@ -127,11 +146,50 @@ namespace Switchboard
             GoodnightOverlay.Hide();
         }
 
-        async Task EndGuardLater()
+        void EndWatch()
         {
-            await Task.Delay(GuardMs);
             watch?.Dispose();
             watch = null;
+        }
+
+        /// <summary>Puts the displays back to sleep after a nudge, watching afresh.</summary>
+        void BackToSleep()
+        {
+            realInput = false;
+            watch?.ResetTravel();
+            offAt = DateTime.UtcNow;
+            reissues = 0;
+            Post();
+        }
+
+        /// <summary>After a possible nudge, waits a moment: still only a few pixels and no click or key means back to sleep.</summary>
+        async void SettleAfterWake()
+        {
+            Settling = true;
+            try
+            {
+                await Task.Delay(SettleMs);
+                if (watch == null || !offByUs || !DisplaysOn) return;
+                double travel = watch.Travel;
+                if (IsNudge(realInput, travel) && nudges < MaxNudges && !Native.IsLocked())
+                {
+                    nudges++;
+                    App.Log($"Displays: woken by a mouse nudge ({travel:0} px, no click or key{(watch.Injected ? ", sent by an app" : "")}) after {(DateTime.UtcNow - offAt).TotalMinutes:0} min; turning them off again ({nudges}/{MaxNudges}).");
+                    Settling = false;
+                    BackToSleep();
+                    return;
+                }
+                WokenByPerson($"keyboard or mouse ({(realInput ? "click or key" : $"{travel:0} px of mouse movement")})");
+            }
+            finally { Settling = false; }
+        }
+
+        void WokenByPerson(string how)
+        {
+            App.Log($"Displays: woken by {how} after {(DateTime.UtcNow - offAt).TotalMinutes:0} min.");
+            offByUs = false;
+            EndWatch();
+            awake.SuspendDisplay(false);
         }
 
         void OnDisplayState(int state)
@@ -150,21 +208,29 @@ namespace Switchboard
 
                 var idle = Native.IdleTime();
                 var offFor = DateTime.UtcNow - offAt;
-                if (offByUs && !inGuard && WokeByItself(idle, offFor) && strayWakes < MaxStrayWakes)
+                // At the lock screen Switchboard can't see the keyboard or mouse, so any wake there is taken as a person.
+                bool locked = Native.IsLocked();
+                if (offByUs && !inGuard && !locked && WokeByItself(idle, offFor) && strayWakes < MaxStrayWakes)
                 {
                     // Nobody touched anything: something else (an app keeping the screen on, Windows, a scheduled
                     // wake-up) turned them on. They were turned off on purpose, so put them back.
                     strayWakes++;
                     App.Log($"Displays: came back on by themselves after {offFor.TotalMinutes:0} min with no keyboard or mouse input; turning them off again ({strayWakes}/{MaxStrayWakes}).");
-                    Post();
+                    BackToSleep();
                     return;
                 }
-                if (offByUs) App.Log(WokeByItself(idle, offFor)
-                    ? $"Displays: came back on by themselves after {offFor.TotalMinutes:0} min; leaving them on (woke {strayWakes} times already)."
-                    : $"Displays: woken by keyboard or mouse after {offFor.TotalMinutes:0} min.");
-                offByUs = false;
                 onAt = DateTime.UtcNow;
-                awake.SuspendDisplay(false);
+                if (offByUs && !locked && watch != null && IsNudge(realInput, watch.Travel) && nudges < MaxNudges)
+                {
+                    // Maybe just a nudge: wait a moment before deciding (keeps Keep Awake's screen request paused).
+                    SettleAfterWake();
+                }
+                else if (offByUs)
+                {
+                    WokenByPerson(WokeByItself(idle, offFor) ? $"something other than the keyboard or mouse (after {strayWakes} stray wakes)"
+                        : watch != null ? $"keyboard or mouse ({(realInput ? "click or key" : $"{watch.Travel:0} px of mouse movement")})" : "keyboard or mouse");
+                }
+                else awake.SuspendDisplay(false);
             }
 
             if (DisplaysOn != on)
@@ -196,6 +262,15 @@ namespace Switchboard
         readonly Native.HookProc kbProc, msProc;
         readonly Action onRealInput;
         IntPtr kbHook, msHook;
+        int lastX = int.MinValue, lastY;
+        long lastMoveAt;
+
+        /// <summary>How far the mouse has moved (screen pixels) in its latest burst of movement: a pause of 3 seconds starts a new one.</summary>
+        public double Travel { get; private set; }
+        /// <summary>Some of the input was sent by an app rather than a device.</summary>
+        public bool Injected { get; private set; }
+
+        public void ResetTravel() { Travel = 0; Injected = false; lastX = int.MinValue; }
 
         public InputWatch(Action onRealInput)
         {
@@ -212,6 +287,7 @@ namespace Switchboard
             if (code >= 0)
             {
                 int m = wParam.ToInt32();
+                if ((System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 8) & 0x10) != 0) Injected = true;   // LLKHF_INJECTED
                 if (m == 0x0100 || m == 0x0104) onRealInput(); // WM_KEYDOWN, WM_SYSKEYDOWN
             }
             return Native.CallNextHookEx(kbHook, code, wParam, lParam);
@@ -222,6 +298,16 @@ namespace Switchboard
             if (code >= 0)
             {
                 int m = wParam.ToInt32();
+                // MSLLHOOKSTRUCT: pt.x, pt.y, mouseData, flags.
+                int x = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 0), y = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 4);
+                if ((System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 12) & 0x1) != 0) Injected = true;    // LLMHF_INJECTED
+                if (m == 0x0200)   // WM_MOUSEMOVE
+                {
+                    long now = Environment.TickCount64;
+                    if (now - lastMoveAt > 3000) Travel = 0;   // separate nudges hours apart don't add up
+                    if (lastX != int.MinValue) Travel += Math.Abs(x - lastX) + Math.Abs(y - lastY);
+                    lastX = x; lastY = y; lastMoveAt = now;
+                }
                 // Button presses and wheel count as "I meant it". Plain moves don't.
                 if (m == 0x0201 || m == 0x0204 || m == 0x0207 || m == 0x020A || m == 0x020B || m == 0x020E)
                     onRealInput();

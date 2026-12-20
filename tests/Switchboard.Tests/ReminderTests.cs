@@ -147,6 +147,14 @@ public class ReminderTests
     }
 
     [Theory]
+    [InlineData(false, 4, true)]      // a phone buzzing on the desk shifts the mouse a few pixels
+    [InlineData(false, 59, true)]
+    [InlineData(false, 300, false)]   // someone moving the mouse to wake the PC
+    [InlineData(true, 0, false)]      // a click, key or scroll is always a person
+    public void Mouse_nudges_dont_count_as_waking_up(bool realInput, double travel, bool nudge) =>
+        Assert.Equal(nudge, DisplayPower.IsNudge(realInput, travel));
+
+    [Theory]
     [InlineData(600, 600.2, true)]    // no input since they went off 10 minutes ago
     [InlineData(0.1, 600, false)]     // a key or mouse move just woke them
     [InlineData(30, 600, false)]      // touched 30 s ago while off (a mouse bump), then woke
